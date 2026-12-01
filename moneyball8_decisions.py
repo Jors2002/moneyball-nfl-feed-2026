@@ -24,7 +24,7 @@ def _ids(values, name):
     return values
 
 
-def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIBLE):
+def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIBLE, locked_bench_ids=()):
     """Maximize expected points in nine legal slots via exact bitmask DP.
 
     Player schema: id, positions (list), projection, available (bool), bye
@@ -40,6 +40,9 @@ def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIB
     if set(locked_slots) - set(SLOTS):
         raise ValueError("Unknown locked slot")
     _ids(locked_slots.values(), "locked slots")
+    locked_bench = set(_ids(locked_bench_ids, "locked bench"))
+    if locked_bench.intersection(locked_slots.values()):
+        raise ValueError("Player cannot be locked on bench and starting")
     records, missing, excluded = {}, [], []
     for raw in players:
         p = dict(raw)
@@ -56,8 +59,10 @@ def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIB
         if p.get("available") is not None and type(p.get("available")) is not bool:
             raise ValueError("available requires bool or None")
         records[sid] = p
+    if not locked_bench <= set(records):
+        raise ValueError("Locked bench player absent from roster")
     for sid, p in records.items():
-        if p.get("bye") or p.get("reserve") or p.get("available") is False:
+        if sid in locked_bench or p.get("bye") or p.get("reserve") or p.get("available") is False:
             excluded.append(sid)
         elif p.get('roleDecisionAllowed') is False:
             missing.append({'id':sid,'reason':'ROLE_REVIEW_REQUIRED'})
@@ -102,13 +107,13 @@ def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIB
             "interpretation": "Expected-points optimum conditional on supplied scoring, week, availability and locks; no win probability."}
 
 
-def optimize_lineup(players, locked_slots=None):
+def optimize_lineup(players, locked_slots=None, locked_bench_ids=()):
     """Optimize all nine legal starting slots, requiring K and DEF projections."""
-    result = _optimize(players, locked_slots)
+    result = _optimize(players, locked_slots, locked_bench_ids=locked_bench_ids)
     return {**result, "scope": "NINE_STARTERS", "slots_count": 9}
 
 
-def optimize_offense_conditional(players, locked_slots=None):
+def optimize_offense_conditional(players, locked_slots=None, locked_bench_ids=()):
     """Seven offensive slots ONLY; cannot certify a complete fantasy lineup.
 
     K/DEF scores are explicitly excluded. An offensive-only transaction leaves
@@ -116,7 +121,7 @@ def optimize_offense_conditional(players, locked_slots=None):
     IF their ownership, lineup choices and availability truly remain identical.
     Supplied availability assertions remain assumptions, not medical evidence.
     """
-    result = _optimize(players, locked_slots, SLOTS[:7], ELIGIBLE[:7])
+    result = _optimize(players, locked_slots, SLOTS[:7], ELIGIBLE[:7], locked_bench_ids)
     return {**result, "scope": "SEVEN_OFFENSIVE_STARTERS_ONLY", "slots_count": 7,
             "complete_fantasy_lineup_verified": False,
             "excluded_slots": ["K", "DEF"],

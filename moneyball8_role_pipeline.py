@@ -90,6 +90,13 @@ def target_week_role_gate(sidecar, byes, active, target_week):
             role['signals'] = ['Previous week BYE; target week scheduled separately; role not yet reverified']
             role['action'] = 'Review role after BYE; do not call target week BYE'
             entry['decisionProjection'] = None
+        elif team not in active and role.get('status') == 'NO_CURRENT_OBSERVATION':
+            # A missing latest observation is not proof of an NFL team change.
+            role['quality'] = 'LATEST_OBSERVATION_MISSING'
+            role['decisionAllowed'] = False
+            role['signals'] = ['Latest completed-week observation missing; team/schedule unresolved, verify separately']
+            role['action'] = 'Refresh utilization and confirm current team; do not use historical projection automatically'
+            entry['decisionProjection'] = None
         elif team not in active:
             role['status'] = 'TARGET_SCHEDULE_UNVERIFIED'
             role['quality'] = 'TEAM_UNVERIFIED'
