@@ -145,6 +145,20 @@ jobs:
           MB_BASELINE_STATUS: ${{ steps.baseline.outcome }}
         run: python moneyball8_publication.py --data-dir data
 
+      - name: Reproducir aprendizaje y archivar pronóstico sombra
+        id: learning
+        continue-on-error: true
+        run: |
+          python moneyball8_learning.py \
+            --history .cache/moneyball8/stats_player_week_2023.csv \
+            --history .cache/moneyball8/stats_player_week_2024.csv \
+            --history .cache/moneyball8/stats_player_week_2025.csv \
+            --history .cache/moneyball8/stats_player_week_2026.csv \
+            --incumbent data/_MONEYBALL8_FORECAST_2026.json.gz \
+            --crosswalk .cache/moneyball8/db_playerids.csv \
+            --schedule .cache/moneyball8/role_games.csv \
+            --output data/learning
+
       - name: Publicar feed comprimido
         id: publish
         if: github.ref == 'refs/heads/main'
@@ -162,6 +176,9 @@ jobs:
 
           git add data/_MONEYBALL8_FORECAST_2026.json.gz data/_MONEYBALL8_VALIDATION.json data/history/
           git add data/_MONEYBALL8_ROLE_2026.json.gz data/role_history/ data/_MONEYBALL8_PUBLICATION.json
+          if [ "${{ steps.learning.outcome }}" = success ]; then
+            git add data/learning/
+          fi
           if git diff --cached --quiet; then
             echo "No hay cambios para publicar."
           else
@@ -178,6 +195,7 @@ jobs:
           PUBLISH: ${{ steps.publish.outcome }}
           CONTEXT: ${{ steps.context.outcome }}
           BASELINE: ${{ steps.baseline.outcome }}
+          LEARNING: ${{ steps.learning.outcome }}
         run: |
           {
             echo '### Moneyball publication integrity'
@@ -189,4 +207,5 @@ jobs:
             echo "| Publish | $PUBLISH |"
             echo "| Context (optional) | $CONTEXT |"
             echo "| Baseline (optional) | $BASELINE |"
+            echo "| Learning shadow (optional; not in receipt) | $LEARNING |"
           } >> "$GITHUB_STEP_SUMMARY"
