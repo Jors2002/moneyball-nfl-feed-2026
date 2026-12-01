@@ -15,7 +15,7 @@ def history():
     rows = []
     for season in (2023, 2024, 2025, 2026):
         for week in range(1, 9):
-            for i in range(12):
+            for i in range(16):
                 pos = ("RB", "WR", "TE", "QB")[i % 4]
                 rows.append(dict(player_id=str(i), position=pos, season=season,
                     week=week, fantasy_points_ppr=8 + i + week / 2,
