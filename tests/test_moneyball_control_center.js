@@ -294,3 +294,36 @@ const futureCtx={...eventCtx,rows:[...pbpRows,{week:9,team:'PIT',opponent:'BAL',
 assert.equal(ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,futureCtx).components.events,eventD.components.events);
 assert.equal(ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,{status:'MISSING'}).eventStatus,'EVENTOS_INSUFICIENTES_USA_RECIENTE');
 console.log('KDEF_EVENTS_OK: component forecasts use only previous weeks, missing PBP fallback explicit');
+
+const target85=ctx.mbstPointAccuracy_([0,10,20,-2,50],[5,13,27,0,1]);
+assert.equal(JSON.stringify(target85.hits),JSON.stringify({"3":2,"5":3,"7":4}));
+assert.equal(target85.rates["5"],.6);
+assert.equal(ctx.mbstPointAccuracy_([],[]).rates["5"],null);
+assert.equal(ctx.mbstPointAccuracy_(Array(20).fill(0),[...Array(17).fill(0),20,20,20]).goal_met_on_sample,false);
+assert.throws(()=>ctx.mbstPointAccuracy_([null],[0]),/conciliados/);
+assert.equal(ctx.mbstMetrics_(replay,'K').pointAccuracy.adaptive.n,replay.filter(x=>x.position==='K').length);
+console.log('TARGET85_KDEF_OK: fixed denominator, explicit missing and strict goal threshold');
+
+const t85Rows=fullA.rows.map(p=>({...p,slot:p.id==='def2'?'BANCA':p.slot}));
+const t85Starters=t85Rows.filter(p=>!['BANCA','IR'].includes(p.slot)).map(p=>p.id);
+const t85Radar={week:13,observedAt:'2026-12-01T18:00:00Z',scoring_settings:kRules,teams:[{roster_id:1,players:t85Rows.map(p=>p.id),starters:t85Starters}]};
+const t85A={...fullA,rows:t85Rows,week:13,kickoff:'2026-12-03T20:00:00Z',observedAt:t85Radar.observedAt,generatedAt:'2026-12-01T18:00:00Z',sourceVintage:'test',specialTeams:{...fullA.specialTeams,recordHash:'test'}};
+const t85Config={rosterId:1,specialTeamsSeason:2026};
+const t85Record=ctx.mbt85Capture_(t85A,t85Radar,t85Config,'2026-12-01T19:00:00Z');
+assert.equal(t85Record.rows.filter(p=>p.starter).length,9);
+assert.throws(()=>ctx.mbt85Capture_(t85A,t85Radar,t85Config,'2026-12-04T00:00:00Z'),/ventana/);
+const t85Actual=t85Record.rows.filter(p=>p.points!==null).map(p=>[p.id,p.points]);
+const t85Outcome={...t85Radar,week:14,previousWeek:13,closure:'NOT_CERTIFIED',previousMatchups:[{roster_id:1,players:t85Actual.map(x=>x[0]),starters:t85Starters,players_points:Object.fromEntries(t85Actual)}]};
+const t85Grade=ctx.mbt85Grade_(t85Record,t85Outcome,t85Config);
+assert.equal(t85Grade.status,'OBSERVED_NOT_CERTIFIED');
+assert.equal(t85Grade.overall.rates['5'],1);
+assert.equal(t85Grade.team.complete,true);
+assert.equal(t85Grade.team.hitWithin10Percent,true);
+const t85Missing=JSON.parse(JSON.stringify(t85Outcome));delete t85Missing.previousMatchups[0].players_points[t85Starters[0]];
+const t85Partial=ctx.mbt85Grade_(t85Record,t85Missing,t85Config);
+assert.equal(t85Partial.team.complete,false);
+assert.equal(t85Partial.overall.emitted,t85Grade.overall.emitted);
+assert.equal(t85Partial.overall.n,t85Grade.overall.n-1);
+assert.equal(t85Partial.unmatched.length,1);
+assert.equal(ctx.mbt85Grade_(t85Record,{...t85Outcome,previousWeek:12},t85Config).status,'PENDING');
+console.log('TARGET85_PRIVATE_OK: pregame capture, observed-only grading, no fabricated zero, complete nine-slot total gate');

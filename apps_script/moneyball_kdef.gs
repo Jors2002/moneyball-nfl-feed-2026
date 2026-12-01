@@ -84,8 +84,15 @@ function mbstReplay_(rows,cutoff,ctx){
  for(let w=1;w<=cutoff;w++){const batch=[];for(const r of rows.filter(x=>x.week===w)){const p=mbstPredict_(rows,r.position,r.id,r.opponent,w,ctx);if(!p)continue;const weights=mbstWeights_(errors,r.position,w);batch.push({week:w,position:r.position,actual:r.actual,components:p.components,adaptive:mbstBlend_(p,weights)});}errors.push(...batch);}
  return errors;
 }
+function mbstPointAccuracy_(actual,predicted){
+ mbccAssert_(Array.isArray(actual)&&Array.isArray(predicted)&&actual.length===predicted.length&&actual.every(mbstNum_)&&predicted.every(mbstNum_),'Target85: resultados no conciliados.');
+ const errors=actual.map((v,i)=>Math.abs(v-predicted[i])),hits=Object.fromEntries([3,5,7].map(t=>[String(t),errors.filter(x=>x<=t).length]));
+ return {n:errors.length,hits,rates:Object.fromEntries(Object.entries(hits).map(([k,v])=>[k,errors.length?v/errors.length:null])),goal_met_on_sample:errors.length?hits['5']/errors.length>.85:null};
+}
 function mbstMetrics_(errors,position){
- const e=errors.filter(r=>r.position===position);return {n:e.length,weeks:new Set(e.map(r=>r.week)).size,mae:Object.fromEntries([...MBST_MODELS,'adaptive'].map(k=>[k,mbstMean_(e.map(r=>Math.abs((k==='adaptive'?r.adaptive:r.components[k])-r.actual)))]))};
+ const e=errors.filter(r=>r.position===position),models=[...MBST_MODELS,'adaptive'],values=k=>e.map(r=>k==='adaptive'?r.adaptive:r.components[k]);
+ return {n:e.length,weeks:new Set(e.map(r=>r.week)).size,mae:Object.fromEntries(models.map(k=>[k,mbstMean_(e.map(r=>Math.abs((k==='adaptive'?r.adaptive:r.components[k])-r.actual)))])),
+ pointAccuracy:Object.fromEntries(models.map(k=>[k,mbstPointAccuracy_(e.map(r=>r.actual),values(k))])),basis:'OBSERVED_SLEEPER_ROSTERED_RETROSPECTIVE'};
 }
 function mbstForecast_(obs,schedule,week,ctx){
  const errors=mbstReplay_(obs.rows,week-1,ctx),out={};
@@ -211,4 +218,82 @@ function mbstDefenseContext_(season,week,schedule,scoring){
  mbccAssert_(rows.length>=30,'PBP cobertura insuficiente');
  return {status:'OBSERVED_PBP',hash:mbccHash_(r.getContent()),rows,scoring};
  }catch(e){return {status:'PBP_NO_VERIFICADO_USA_RECIENTE',hash:null,rows:[],scoring};}
+}
+
+/** Target85: private roster forecast ledger. Capture before first kickoff only.
+ * Grades as observed, not certified final; no training or lineup writes.
+ */
+function mbt85Capture_(a,radar,c,now){
+ const stamp=Date.parse(now),kick=Date.parse(a.kickoff),observed=Date.parse(a.observedAt),generated=Date.parse(a.generatedAt);
+ mbccAssert_(a.gate==='REFERENCIAS_CONDICIONALES'&&[stamp,kick,observed,generated].every(Number.isFinite)&&stamp<kick&&stamp>=observed&&stamp>=generated&&stamp-observed<=3*3600000&&stamp-generated<=36*3600000,'Target85: ventana o fuente no vigente.');
+ mbccAssert_(radar.week===a.week&&radar.observedAt===a.observedAt,'Target85: radar cambió durante lectura.');
+ const own=radar.teams.find(t=>t.roster_id===c.rosterId);
+ mbccAssert_(own&&own.starters.length===9&&new Set(own.starters).size===9&&JSON.stringify(own.players.slice().sort())===JSON.stringify(a.rows.map(p=>p.id).sort()),'Target85: roster incompatible.');
+ const scoringHash=mbccAuditHash_(mbstRules_(radar.scoring_settings)),special=a.specialTeams;
+ const rows=a.rows.map(p=>{
+   const s=special?.status==='SHADOW'?special.byId[p.id]:null,isST=['K','DEF'].includes(p.position);
+   const eligible=p.slot!=='IR'&&p.state!=='IR'&&p.state!=='EXCLUDED_BYE';
+   const points=eligible?(isST?(s?.state==='CONDITIONAL_REFERENCE_ONLY'&&s.decisionAuthorized===false&&mbstNum_(s.points)?s.points:null):(p.state==='CONDITIONAL_REFERENCE_ONLY'&&mbstNum_(p.adaptive)?p.adaptive:null)):null;
+   return {id:p.id,name:p.name,position:p.position,points,starter:own.starters.includes(p.id),slot:p.slot,
+      state:p.state,basis:isST?'OBSERVED_BRR_SPECIAL_TEAMS':'NFLVERSE_PPR_ADJUSTED_PASS_INT'};
+ });
+ const r={schemaVersion:1,season:Number(c.specialTeamsSeason||2026),week:a.week,rosterId:c.rosterId,capturedAt:now,kickoff:a.kickoff,
+  referenceVintage:a.sourceVintage,radarObservedAt:a.observedAt,scoringHash,specialTeamsHash:special?.status==='SHADOW'?special.recordHash:null,
+  policy:{tolerances:[3,5,7],primary:5,goal:.85,teamRelativeTolerance:.10},rows,authorization:false,basis:'MIXED_SCORING_NOT_FULL_BRR'};
+ return {...r,recordHash:mbccAuditHash_(r)};
+}
+function mbt85Read_(f){
+ mbccAssert_(f.getSharingAccess()===DriveApp.Access.PRIVATE&&f.getEditors().length===0&&f.getViewers().length===0,'Target85: archivo no privado.');
+ const x=JSON.parse(f.getBlob().getDataAsString('UTF-8')),{recordHash,...body}=x;
+ mbccAssert_(x.schemaVersion===1&&x.authorization===false&&recordHash===mbccAuditHash_(body)&&f.getName()==='_MBCC_TARGET85_'+recordHash+'.json'&&Date.parse(x.capturedAt)<Date.parse(x.kickoff),'Target85: archivo inválido.');
+ return x;
+}
+function archivarPronosticoTarget85(){
+ mbccOwner_();const lock=LockService.getScriptLock();mbccAssert_(lock.tryLock(10000),'Target85 ocupado.');
+ try{
+  const a=mbccLoad_(),c=mbccConfig_(),radar=JSON.parse(DriveApp.getFileById(c.radarFileId).getBlob().getDataAsString('UTF-8'));
+  const rec=mbt85Capture_(a,radar,c,new Date().toISOString()),payload=JSON.stringify(rec),name='_MBCC_TARGET85_'+rec.recordHash+'.json',p=mbstPrivateFile_(name,true);
+  const f=p.f||p.folder.createFile(name,payload,'application/json');
+  mbccAssert_(f.getBlob().getDataAsString('UTF-8')===payload&&mbt85Read_(f).recordHash===rec.recordHash,'Target85: escritura no conciliada.');
+  console.log('TARGET85 ARCHIVED | S'+rec.week+' | '+rec.rows.filter(p=>mbstNum_(p.points)).length+'/'+rec.rows.length+' referencias | '+rec.rows.filter(p=>p.starter&&mbstNum_(p.points)).length+'/9 titulares | sin autorización');
+ }finally{lock.releaseLock();}
+}
+function mbt85Grade_(rec,radar,c){
+ const pending=reason=>({status:'PENDING',reason});
+ if(rec.week!==radar.previousWeek||rec.season!==Number(c.specialTeamsSeason||2026)||rec.rosterId!==c.rosterId)return pending('No corresponde a la semana anterior del radar.');
+ if(rec.scoringHash!==mbccAuditHash_(mbstRules_(radar.scoring_settings)))return pending('Reglas actuales no coinciden con captura.');
+ const m=radar.previousMatchups?.find(x=>x.roster_id===c.rosterId);
+ if(!m||!Array.isArray(radar.previousMatchups)||radar.previousMatchups.length!==radar.teams.length||new Set(radar.previousMatchups.map(x=>x.roster_id)).size!==radar.teams.length)return pending('Resultados de liga incompletos.');
+ const actual=new Map();
+ for(const x of radar.previousMatchups){
+  if(!Array.isArray(x.players)||!x.players_points)return pending('Faltan puntos observados.');
+  for(const id of x.players)if(Object.prototype.hasOwnProperty.call(x.players_points,id)&&mbstNum_(x.players_points[id])){
+   const v=x.players_points[id];if(actual.has(id)&&actual.get(id)!==v)return pending('Puntuaciones contradictorias.');
+   actual.set(id,v);
+  }
+ }
+ const emitted=rec.rows.filter(p=>mbstNum_(p.points)),pairs=emitted.filter(p=>actual.has(p.id));
+ const score=g=>({emitted:emitted.filter(p=>g(p)).length,...mbstPointAccuracy_(pairs.filter(g).map(p=>actual.get(p.id)),pairs.filter(g).map(p=>p.points))});
+ const byPosition=Object.fromEntries(['QB','RB','WR','TE','K','DEF'].map(pos=>[pos,score(p=>p.position===pos)]));
+ const rates=Object.values(byPosition).map(p=>p.rates['5']).filter(mbstNum_);
+ const starters=rec.rows.filter(p=>p.starter),complete=starters.length===9&&starters.every(p=>mbstNum_(p.points)&&actual.has(p.id));
+ const total=complete?starters.reduce((s,p)=>s+p.points,0):null,real=complete?starters.reduce((s,p)=>s+actual.get(p.id),0):null;
+ return {status:'OBSERVED_NOT_CERTIFIED',closure:radar.closure,week:rec.week,capture:rec.capturedAt,rosterCandidates:rec.rows.length,
+   overall:score(()=>true),byPosition,macroAt5:rates.length===6?mbstMean_(rates):null,
+   unmatched:emitted.filter(p=>!actual.has(p.id)).map(p=>p.id),unissued:rec.rows.filter(p=>!mbstNum_(p.points)).map(p=>p.id),
+   team:{complete,projected:total,observed:real,hitWithin10Percent:complete?Math.abs(real-total)<=Math.abs(total)*.10:null,
+   sameActualStarters:complete&&Array.isArray(m.starters)&&JSON.stringify(m.starters.slice().sort())===JSON.stringify(starters.map(p=>p.id).sort())},
+   basis:rec.basis,authorization:false};
+}
+function evaluarPronosticoTarget85(){
+ mbccOwner_();const c=mbccConfig_(),radar=JSON.parse(DriveApp.getFileById(c.radarFileId).getBlob().getDataAsString('UTF-8')),folder=mbccAuditFolder_(false);
+ if(!folder){console.log('TARGET85 PENDING | sin capturas');return;}
+ const it=folder.getFiles();let chosen=null,n=0;
+ while(it.hasNext()){
+  const f=it.next();if(!/^_MBCC_TARGET85_[a-f0-9]{64}\.json$/.test(f.getName()))continue;
+  mbccAssert_(++n<=500,'Target85: demasiadas capturas.');
+  const r=mbt85Read_(f);if(r.week===radar.previousWeek&&r.rosterId===c.rosterId&&r.season===Number(c.specialTeamsSeason||2026)&&(!chosen||r.capturedAt>chosen.capturedAt||r.capturedAt===chosen.capturedAt&&r.recordHash>chosen.recordHash))chosen=r;
+ }
+ if(!chosen){console.log('TARGET85 PENDING | no existe captura pregame de S'+radar.previousWeek);return;}
+ const result=mbt85Grade_(chosen,radar,c);console.log('TARGET85 OBSERVADO | '+JSON.stringify(result));return result;
 }
