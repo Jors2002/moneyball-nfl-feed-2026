@@ -1,0 +1,55 @@
+name: Moneyball precision public evidence pack
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/moneyball-precision-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Fetch public NFL-only historical evidence
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from moneyball8_cache import fetch
+          import pandas as pd, json
+          root='https://github.com/nflverse/nflverse-data/releases/download/'
+          out=Path('precision-evidence')
+          out.mkdir(exist_ok=True)
+          provenance=[]
+          for year in range(2023,2027):
+              for kind,asset in [('stats_player',f'stats_player_week_{year}.csv'),('stats_team',f'stats_team_week_{year}.csv'),('snap_counts',f'snap_counts_{year}.csv')]:
+                  p=Path('.cache/precision')/asset
+                  try:
+                      provenance.append(fetch(root+kind+'/'+asset,p,immutable=year<2026))
+                      d=pd.read_csv(p,low_memory=False)
+                      if kind=='stats_player':
+                          d=d[d.position=='K']
+                      d.to_csv(out/(asset+'.gz'),index=False,compression='gzip')
+                      print('EVIDENCE',kind,year,len(d),list(d.columns))
+                  except Exception as e:
+                      print('EVIDENCE_UNAVAILABLE',kind,year,str(e))
+          for url,name in [('https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv','games.csv'),('https://raw.githubusercontent.com/dynastyprocess/data/master/files/db_playerids.csv','db_playerids.csv')]:
+              p=Path('.cache/precision')/name
+              provenance.append(fetch(url,p))
+              d=pd.read_csv(p,low_memory=False)
+              if name=='games.csv':
+                  d=d[d.season.between(2023,2026)]
+              else:
+                  d=d[[k for k in ['gsis_id','pfr_id','sleeper_id'] if k in d]]
+              d.to_csv(out/(name+'.gz'),index=False,compression='gzip')
+          (out/'provenance.json').write_text(json.dumps(provenance,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: precision-public-evidence
+          path: precision-evidence/
+          if-no-files-found: error
