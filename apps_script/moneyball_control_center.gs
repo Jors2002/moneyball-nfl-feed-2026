@@ -4,7 +4,7 @@
  * Define moneyballControlConfig_ in a private project file (never GitHub).
  * No Sleeper writes, triggers, API keys, or private data published.
  */
-const MBCC_VERSION = '1.1.0';
+const MBCC_VERSION = '1.2.0';
 const MBCC_BASE = 'https://raw.githubusercontent.com/Jors2002/moneyball-nfl-feed-2026/main/data/';
 const MBCC_SLOTS = ['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX','K','DEF'];
 
@@ -114,7 +114,8 @@ function mbccHtml_(a) {
     '<section><h2>Roster y alineación actual</h2><div class="scroll"><table><thead><tr><th>Slot</th><th>Jugador</th><th>Base</th><th>Adaptativo</th><th>Intervalo 80%</th><th>S'+esc(a.previousWeek)+' real</th><th>Control</th></tr></thead><tbody>'+tr+'</tbody></table></div></section>'+
     '<section><h2>Comparador de sensibilidad RB / WR</h2><p>Contrasta referencias disponibles. No es optimización legal ni pronóstico médico.</p><div class="compare"><select id="p1">'+options+'</select><select id="p2">'+options+'</select><label>Reducción A <input id="risk" type="range" min="0" max="50" value="0"> <span id="pct">0%</span></label></div><p id="delta" aria-live="polite"></p></section>'+
     mbccOptimizerHtml_(a)+
-    '<section><h2>Integridad y aprendizaje</h2><p>'+esc(a.scoringKeys)+' reglas de scoring · Recibo '+esc(a.receiptStatus)+' · '+esc(a.decisions)+' decisiones registradas en radar.</p><p><a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/latest_report.json">Informe histórico y prospectivo del motor</a> · <a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/decision_view.json">Vista de referencia validada</a></p><p>Comité IA: no conectado. K/DEF y disponibilidad: no modelados aquí.</p></section>'+
+    mbccCommitteeHtml_()+
+    '<section><h2>Integridad y aprendizaje</h2><p>'+esc(a.scoringKeys)+' reglas de scoring · Recibo '+esc(a.receiptStatus)+' · '+esc(a.decisions)+' decisiones registradas en radar.</p><p><a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/latest_report.json">Informe histórico y prospectivo del motor</a> · <a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/decision_view.json">Vista de referencia validada</a></p><p>Comité IA: intercambio manual; no API conectada. K/DEF y disponibilidad: no modelados aquí.</p></section>'+
     '<footer>Solo lectura · Sin movimientos en Sleeper · Vintage '+esc(a.sourceVintage)+'</footer></main><script>'+
     'const A=document.getElementById("p1"),B=document.getElementById("p2"),R=document.getElementById("risk");if(B.options.length>1)B.selectedIndex=1;function calc(){document.getElementById("pct").textContent=R.value+"%";const out=document.getElementById("delta");if(!A.value||!B.value){out.textContent="Sin dos referencias utilizables.";return}const x=Number(A.value)*(1-Number(R.value)/100),y=Number(B.value);out.textContent="A: "+x.toFixed(2)+" · B: "+y.toFixed(2)+" · Diferencia A−B: "+(x-y).toFixed(2)+" puntos";}for(const el of [A,B,R])el.addEventListener("input",calc);calc();document.getElementById("reload").addEventListener("click",()=>location.reload());</script></body></html>';
 }
@@ -199,11 +200,134 @@ function mbccOptimizerHtml_(a){
   const rows=a.rows.map(p=>({id:p.id,name:p.name,position:p.position,slot:p.slot,state:p.state,base:p.base,adaptive:p.adaptive}));
   const payload=JSON.stringify({week:a.week,gate:a.gate,observedAt:a.observedAt,generatedAt:a.generatedAt,rows:rows,sourceVintage:a.sourceVintage}).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
   const controls=rows.filter(p=>['QB','RB','WR','TE'].includes(p.position)&&mbccNumber_(p.adaptive)).map(p=>'<tr><td>'+esc(p.name)+'</td><td><input aria-label="Reducción '+esc(p.name)+'" data-risk="'+esc(p.id)+'" type="number" min="0" max="100" step="5" value="0"> %</td><td><input type="checkbox" data-omit="'+esc(p.id)+'" aria-label="Excluir '+esc(p.name)+'"></td></tr>').join('');
-  return '<section id="optimizer"><h2>Lineup Optimizer · Fase 2</h2><p>Enumera combinaciones ofensivas de siete posiciones. K y DEF se muestran fijos, no se comparan ni se cuentan como cero. Ajusta riesgos hipotéticos; no ejecuta cambios.</p><details><summary>Escenarios de reducción y exclusión hipotética</summary><div class="scroll"><table><thead><tr><th>Jugador</th><th>Reducción de producción</th><th>Excluir</th></tr></thead><tbody>'+controls+'</tbody></table></div></details><p><button id="mbccRun">Calcular escenarios</button> <button id="mbccReset">Restablecer</button></p><div id="mbccResult" aria-live="polite"></div><h2 style="margin-top:22px">Comité IA · paquete de auditoría manual</h2><p>Genera evidencia sin revelar nuestra recomendación, récord, identidad de liga ni ID de Drive. Los nombres de los candidatos pueden revelar nuestro roster; decide tú si deseas compartirlos. No se envía nada a Claude ni a otro proveedor.</p><button id="mbccPacket">Preparar paquete</button><textarea id="mbccPacketText" readonly rows="9" style="display:block;width:100%;margin-top:10px;background:#0b1220;color:#e5edf7;border:1px solid #3a526f;border-radius:7px;padding:10px" placeholder="Paquete privado listo para copiar manualmente"></textarea></section>'+
+  return '<section id="optimizer"><h2>Lineup Optimizer · Fase 2</h2><p>Enumera combinaciones ofensivas de siete posiciones. K y DEF se muestran fijos, no se comparan ni se cuentan como cero. Ajusta riesgos hipotéticos; no ejecuta cambios.</p><details><summary>Escenarios de reducción y exclusión hipotética</summary><div class="scroll"><table><thead><tr><th>Jugador</th><th>Reducción de producción</th><th>Excluir</th></tr></thead><tbody>'+controls+'</tbody></table></div></details><p><button id="mbccRun">Calcular escenarios</button> <button id="mbccReset">Restablecer</button></p><div id="mbccResult" aria-live="polite"></div><h2 style="margin-top:22px">Comparación IA · paquete con proyecciones (opcional)</h2><p>Genera evidencia sin revelar nuestra recomendación, récord, identidad de liga ni ID de Drive. Los nombres de los candidatos pueden revelar nuestro roster; decide tú si deseas compartirlos. No se envía nada a Claude ni a otro proveedor.</p><button id="mbccPacket">Preparar paquete</button><textarea id="mbccPacketText" readonly rows="9" style="display:block;width:100%;margin-top:10px;background:#0b1220;color:#e5edf7;border:1px solid #3a526f;border-radius:7px;padding:10px" placeholder="Paquete privado listo para copiar manualmente"></textarea></section>'+
     '<script type="application/json" id="mbccData">'+payload+'</script><script>(function(){const A=JSON.parse(document.getElementById("mbccData").textContent);const solve='+mbccOptimizer_.toString()+';'+
     'const riskInputs=Array.from(document.querySelectorAll("[data-risk]")),omitInputs=Array.from(document.querySelectorAll("[data-omit]"));const root=document.getElementById("mbccResult");function el(tag,t){const x=document.createElement(tag);x.textContent=t;return x;}function points(x){return typeof x==="number"?x.toFixed(2):"N/D";}function totals(x){return x?"Base "+points(x.base)+" | Adaptativo "+points(x.adaptive)+" | Estrés "+points(x.stress):"N/D";}function render(){const risk=Object.fromEntries(riskInputs.map(x=>[x.dataset.risk,x.value.trim()===""?NaN:Number(x.value)])),omit=omitInputs.filter(x=>x.checked).map(x=>x.dataset.omit);const R=solve(A,risk,omit);root.replaceChildren();root.append(el("h3",R.status+" · "+R.count+" combinaciones ofensivas"),el("p",R.reason));if(R.missing.length)root.append(el("p","Sin referencia: "+R.missing.join(", ")));if(R.excluded.length)root.append(el("p","Excluidos: "+R.excluded.map(x=>x.name+" ("+x.reason+")").join(", ")));if(R.fixed.length)root.append(el("p","Fijos sin estimar: "+R.fixed.map(x=>x.name).join(", ")));if(!R.central)return;root.append(el("p","Alineación actual: "+totals(R.current)));for(const [label,v] of [["Mayor referencia adaptativa",R.central],["Menor arrepentimiento máximo",R.robust]]){root.append(el("h3",label),el("p",v.assignment.map(x=>x.slot+": "+x.name).join(" · ")),el("p",totals(v.totals)+" | Regret máximo "+points(v.regret)));}root.append(el("p","Diferencia adaptativa vs actual: "+points(R.centralDelta)+" puntos."));const table=document.createElement("table"),head=document.createElement("tr");for(const t of ["Top 5 ofensivas","Base","Adaptativo","Estrés","Regret"])head.append(el("th",t));table.append(head);for(const v of R.top){const tr=document.createElement("tr");for(const t of [v.assignment.map(x=>x.name).join(", "),points(v.totals.base),points(v.totals.adaptive),points(v.totals.stress),points(v.regret)])tr.append(el("td",t));table.append(tr);}const wrap=document.createElement("div");wrap.className="scroll";wrap.append(table);root.append(wrap);}document.getElementById("mbccRun").onclick=render;document.getElementById("mbccReset").onclick=()=>{riskInputs.forEach(x=>x.value=0);omitInputs.forEach(x=>x.checked=false);render();};document.getElementById("mbccPacket").onclick=()=>{const rows=A.rows.filter(p=>["QB","RB","WR","TE"].includes(p.position)).map(p=>({name:p.name,position:p.position,state:p.state,base:p.base,adaptive:p.adaptive})).sort((a,b)=>a.name.localeCompare(b.name));document.getElementById("mbccPacketText").value="AUDITORIA INDEPENDIENTE MONEYBALL. Semana "+A.week+". Fuentes: "+A.generatedAt+"; estado "+A.gate+". Investiga noticias oficiales, lesiones, rol, utilización, eficiencia, matchup y calendario. Analiza todos los candidatos, explica contraargumentos y evidencia fechada. 7 slots ofensivos QB/2RB/2WR/TE/FLEX RB-WR. No asumas disponibilidad ni scoring BRR completo; K/DEF fuera. No inventes probabilidades. Devuelve tesis, alternativas, gatillos y plazos. No se proporcionan titulares actuales ni recomendación del GM. Datos de referencia: "+JSON.stringify(rows,null,2);};render();})();</script>';
 }
 function probarOptimizadorControlCenter(){
   const a=mbccLoad_(), r=mbccOptimizer_(a,{},[]);
   console.log('MBCC OPTIMIZER | S'+a.week+' | '+r.status+' | '+r.count+' combinaciones ofensivas | K/DEF fijos sin estimar | sin movimientos');
+}
+
+/** Blind independent review. Model responses are unverified claims, not commands. */
+const MBCC_AUDIT_FOLDER='MONEYBALL_OMEGA_PRIVATE_COMMITTEE';
+const MBCC_AUDIT_SLOTS=['QB','RB1','RB2','WR1','WR2','TE','FLEX'];
+const MBCC_AUDIT_POS=[['QB'],['RB'],['RB'],['WR'],['WR'],['TE'],['RB','WR']];
+function mbccAuditHash_(value){return mbccHash_(Utilities.newBlob(JSON.stringify(value)).getBytes());}
+function mbccAuditContext_(a){
+  mbccAssert_(a.gate==='REFERENCIAS_CONDICIONALES','Auditoría bloqueada: revisa frescura o kickoffs.');
+  mbccAssert_(a.rows.every(p=>['QB','RB','WR','TE','K','DEF'].includes(p.position)),'Posición de un candidato no verificada.');
+  const candidates=a.rows.filter(p=>['QB','RB','WR','TE'].includes(p.position)).sort((x,y)=>x.id.localeCompare(y.id)).map((p,i)=>({
+    code:'P'+String(i+1).padStart(2,'0'),name:p.name,position:p.position,
+    restriction:p.state==='EXCLUDED_BYE'?'BYE':p.slot==='IR'||p.state==='IR'?'IR':'AVAILABILITY_UNVERIFIED'
+  }));
+  const identity={schemaVersion:1,week:a.week,referenceVintage:a.sourceVintage,candidates:candidates};
+  return {packetId:mbccAuditHash_(identity),week:a.week,candidates:candidates,referenceVintage:a.sourceVintage};
+}
+function mbccAuditPrompt_(c){
+  const share={schemaVersion:1,packetId:c.packetId,week:c.week,candidates:c.candidates};
+  return 'AUDITORIA INDEPENDIENTE MONEYBALL. No tienes la alineación actual ni los pronósticos de Moneyball. Investiga con fuentes verificables y fechadas; no uses una proyección como evidencia de salud. Full PPR, 4 puntos por TD de pase, -1 INT de QB, -2 fumble perdido; este resumen no certifica todas las reglas. Evalúa los siete slots QB/2RB/2WR/TE/FLEX RB-WR. No elijas BYE o IR. Analiza TODOS los candidatos, incluso excluidos, según talento, conversión, oportunidades premium, uso reciente, rival, salud y contexto. Si no puedes navegar, decláralo y no inventes noticias ni enlaces. No calcules odds. Devuelve exclusivamente JSON válido sin markdown, con las claves exactas del ejemplo; usa los códigos de los candidatos, y lineup null si no tienes evidencia suficiente. Cada fuente debe ser una URL https real. Las fechas deben ser ISO 8601 con zona cuando se conocen. No incluyas datos personales ni credenciales. '+JSON.stringify(share,null,2)+'\nESQUEMA (rellenar TODOS los códigos):\n'+JSON.stringify({schemaVersion:1,packetId:c.packetId,analyst:'Nombre y versión del modelo si conocida',researchStatus:'RESEARCHED o LIMITED',lineup:null,analysis:c.candidates.map(p=>({code:p.code,assessment:'Tesis individual y contraargumento',sources:[]})),counterargument:'Qué podría invalidar la selección',triggers:'Qué comprobar antes del bloqueo',},null,2)+'\nSi hay evidencia suficiente sustituye lineup:null por un objeto con las claves QB,RB1,RB2,WR1,WR2,TE,FLEX y códigos Pxx distintos. No presentes la disponibilidad como confirmada si no lo está.';
+}
+function mbccAuditValidate_(raw,c){
+  mbccAssert_(typeof raw==='string'&&raw.length>0&&raw.length<=50000,'Respuesta vacía o superior a 50 KB.');
+  let x;try{x=JSON.parse(raw);}catch(e){throw new Error('Pega únicamente JSON válido, sin cercas Markdown.');}
+  const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(o,k));
+  const txt=(v,n)=>typeof v==='string'&&v.trim().length>0&&v.length<=n;
+  mbccAssert_(exact(x,['schemaVersion','packetId','analyst','researchStatus','lineup','analysis','counterargument','triggers'])&&x.schemaVersion===1&&x.packetId===c.packetId,'Paquete distinto, caducado o esquema incompatible.');
+  mbccAssert_(txt(x.analyst,160)&&['RESEARCHED','LIMITED'].includes(x.researchStatus)&&txt(x.counterargument,4000)&&txt(x.triggers,4000),'Metadatos incompletos.');
+  const map=new Map(c.candidates.map(p=>[p.code,p]));
+  mbccAssert_(Array.isArray(x.analysis)&&x.analysis.length===map.size,'Falta analizar algún candidato.');
+  const seen=new Set();
+  for(const p of x.analysis){
+    mbccAssert_(exact(p,['code','assessment','sources'])&&map.has(p.code)&&!seen.has(p.code)&&txt(p.assessment,3000),'Candidato duplicado, desconocido o sin tesis.');
+    seen.add(p.code);
+    mbccAssert_(Array.isArray(p.sources)&&p.sources.length<=12&&p.sources.every(u=>typeof u==='string'&&u.length<=1500&&/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#][^\s]*)?$/i.test(u)),'Fuentes deben ser URLs HTTPS; no se verifica su contenido automáticamente.');
+  }
+  if(x.lineup!==null){
+    mbccAssert_(x.researchStatus==='RESEARCHED'&&exact(x.lineup,MBCC_AUDIT_SLOTS),'La alineación requiere investigación declarada y siete slots.');
+    const used=new Set();
+    MBCC_AUDIT_SLOTS.forEach((slot,i)=>{
+      const code=x.lineup[slot],p=map.get(code);
+      mbccAssert_(p&&!used.has(code)&&p.restriction==='AVAILABILITY_UNVERIFIED'&&MBCC_AUDIT_POS[i].includes(p.position),'Alineación ilegal, duplicada, BYE o IR.');
+      used.add(code);
+    });
+    mbccAssert_(x.analysis.some(p=>p.sources.length>0),'La alineación requiere fuentes declaradas.');
+  }
+  return {schemaVersion:1,packetId:c.packetId,analyst:x.analyst.trim(),researchStatus:x.researchStatus,
+    lineup:x.lineup===null?null:Object.fromEntries(MBCC_AUDIT_SLOTS.map(s=>[s,x.lineup[s]])),
+    analysis:x.analysis.map(p=>({code:p.code,assessment:p.assessment,sources:p.sources})).sort((a,b)=>a.code.localeCompare(b.code)),
+    counterargument:x.counterargument,triggers:x.triggers};
+}
+function mbccAuditFolder_(create){
+  const root=DriveApp.getRootFolder(),matches=root.getFoldersByName(MBCC_AUDIT_FOLDER);
+  let folder=matches.hasNext()?matches.next():null;
+  mbccAssert_(!matches.hasNext(),'Carpetas de comité duplicadas; revisar manualmente.');
+  if(!folder&&create)folder=root.createFolder(MBCC_AUDIT_FOLDER);
+  if(folder){
+    mbccAssert_(folder.getSharingAccess()===DriveApp.Access.PRIVATE&&folder.getEditors().length===0&&folder.getViewers().length===0,'La carpeta del comité no es exclusivamente privada.');
+  }
+  return folder;
+}
+function mbccAuditRecord_(raw,c,a,now){
+  const review=mbccAuditValidate_(raw,c),id=mbccAuditHash_(review);
+  return {schemaVersion:1,auditId:id,savedAt:now,week:c.week,packetId:c.packetId,referenceVintage:c.referenceVintage,
+    rosterObservedAt:a.observedAt,candidates:c.candidates,review:review,
+    claimsVerified:false,decisionAuthorized:false,externalTransferByApp:false};
+}
+function mbccAuditRead_(f){
+  mbccAssert_(f.getSharingAccess()===DriveApp.Access.PRIVATE&&f.getEditors().length===0&&f.getViewers().length===0,'Archivo de comité no exclusivamente privado.');
+  const rec=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  mbccAssert_(rec.schemaVersion===1&&rec.claimsVerified===false&&rec.decisionAuthorized===false&&rec.externalTransferByApp===false&&
+    rec.auditId===mbccAuditHash_(rec.review)&&f.getName()==='_MBCC_AUDIT_'+rec.auditId+'.json','Archivo de auditoría incompatible.');
+  return rec;
+}
+function prepararAuditoriaControlCenter(){
+  const a=mbccLoad_(),c=mbccAuditContext_(a);
+  return {packetId:c.packetId,prompt:mbccAuditPrompt_(c),week:c.week};
+}
+function guardarAuditoriaControlCenter(raw,packetId){
+  mbccOwner_();
+  const lock=LockService.getScriptLock();mbccAssert_(lock.tryLock(10000),'Comité ocupado; reintenta.');
+  try{
+    const a=mbccLoad_(),c=mbccAuditContext_(a);
+    mbccAssert_(packetId===c.packetId,'Cambió el roster o vintage. Genera un paquete nuevo.');
+    const rec=mbccAuditRecord_(raw,c,a,new Date().toISOString()),folder=mbccAuditFolder_(true);
+    const name='_MBCC_AUDIT_'+rec.auditId+'.json',files=folder.getFilesByName(name);
+    if(files.hasNext()){
+      const old=mbccAuditRead_(files.next());mbccAssert_(!files.hasNext(),'Auditoría duplicada.');
+      return {auditId:old.auditId,savedAt:old.savedAt,duplicate:true,status:'RECIBIDO_NO_VERIFICADO'};
+    }
+    const payload=JSON.stringify(rec),f=folder.createFile(name,payload,'application/json');
+    mbccAssert_(f.getBlob().getDataAsString('UTF-8')===payload,'Escritura de auditoría no conciliada.');
+    mbccAuditRead_(f);
+    return {auditId:rec.auditId,savedAt:rec.savedAt,duplicate:false,status:'RECIBIDO_NO_VERIFICADO'};
+  }finally{lock.releaseLock();}
+}
+function listarAuditoriasControlCenter(){
+  mbccOwner_();
+  const folder=mbccAuditFolder_(false);if(!folder)return [];
+  const files=folder.getFiles(),records=[];let scanned=0;
+  while(files.hasNext()){
+    const f=files.next();if(!/^_MBCC_AUDIT_[a-f0-9]{64}\.json$/.test(f.getName()))continue;
+    mbccAssert_(++scanned<=500,'Más de 500 auditorías; revisar archivo por lotes.');
+    const r=mbccAuditRead_(f);records.push({auditId:r.auditId,savedAt:r.savedAt,week:r.week,
+      analyst:r.review.analyst,researchStatus:r.review.researchStatus,hasLineup:r.review.lineup!==null,status:'RECIBIDO_NO_VERIFICADO'});
+  }
+  return records.sort((a,b)=>b.savedAt.localeCompare(a.savedAt)).slice(0,20);
+}
+function leerAuditoriaControlCenter(auditId){
+  mbccOwner_();mbccAssert_(typeof auditId==='string'&&/^[a-f0-9]{64}$/.test(auditId),'ID inválido.');
+  const folder=mbccAuditFolder_(false);mbccAssert_(folder,'No existe archivo de comité.');
+  const it=folder.getFilesByName('_MBCC_AUDIT_'+auditId+'.json');mbccAssert_(it.hasNext(),'Auditoría no encontrada.');
+  const r=mbccAuditRead_(it.next());mbccAssert_(!it.hasNext(),'Auditoría duplicada.');
+  return JSON.stringify(r,null,2);
+}
+function mbccCommitteeHtml_(){
+  return '<section id="committee"><h2>AI Committee · Fase 3</h2><p>Auditoría ciega: no comparte nuestros titulares ni proyecciones. Tú eliges el proveedor y copias el paquete. Los nombres pueden revelar el roster; no se transmite nada desde la app. Los informes se archivan en tu Drive privado como evidencia NO VERIFICADA.</p><p><button id="ccPrepare">Generar auditoría ciega</button> <button id="ccHistory">Ver historial</button></p><textarea id="ccPrompt" readonly rows="8" style="width:100%;background:#0b1220;color:#e5edf7" placeholder="Paquete para copiar manualmente"></textarea><p>Pega aquí la respuesta JSON del auditor.</p><textarea id="ccAnswer" rows="9" style="width:100%;background:#0b1220;color:#e5edf7" placeholder="JSON de Claude u otro auditor"></textarea><p><button id="ccSave" disabled>Guardar auditoría privada</button></p><p id="ccStatus" aria-live="polite"></p><div id="ccList"></div><textarea id="ccRead" readonly rows="8" style="width:100%;background:#0b1220;color:#e5edf7" placeholder="Informe archivado"></textarea></section>'+
+  '<script>(function(){const $=id=>document.getElementById(id);let packet=null;const status=t=>$("ccStatus").textContent=t;const fail=e=>{status("Error: "+(e.message||String(e)));$("ccPrepare").disabled=false;$("ccSave").disabled=!packet;$("ccHistory").disabled=false;};$("ccPrepare").onclick=()=>{packet=null;$("ccSave").disabled=true;$("ccPrepare").disabled=true;$("ccPrompt").value="";status("Consultando Moneyball...");google.script.run.withFailureHandler(fail).withSuccessHandler(r=>{packet=r.packetId;$("ccPrompt").value=r.prompt;$("ccSave").disabled=false;$("ccPrepare").disabled=false;status("Paquete S"+r.week+" listo. No se ha enviado.");}).prepararAuditoriaControlCenter();};$("ccSave").onclick=()=>{if(!packet)return;$("ccSave").disabled=true;status("Archivando...");google.script.run.withFailureHandler(fail).withSuccessHandler(r=>{$("ccSave").disabled=false;status(r.status+" | "+(r.duplicate?"Ya existía":"Guardada")+" | "+r.auditId.slice(0,12));}).guardarAuditoriaControlCenter($("ccAnswer").value,packet);};$("ccHistory").onclick=()=>{$("ccHistory").disabled=true;status("Leyendo historial...");google.script.run.withFailureHandler(fail).withSuccessHandler(rows=>{$("ccHistory").disabled=false;const list=$("ccList");list.replaceChildren();for(const r of rows){const b=document.createElement("button");b.textContent="S"+r.week+" | "+r.analyst+" | "+r.savedAt.slice(0,10);b.onclick=()=>google.script.run.withFailureHandler(fail).withSuccessHandler(t=>{$("ccRead").value=t;status("Informe externo no verificado.");}).leerAuditoriaControlCenter(r.auditId);const p=document.createElement("p");p.append(b);list.append(p);}status(rows.length+" auditorías recientes.");}).listarAuditoriasControlCenter();};})();</script>';
+}
+function probarComiteControlCenter(){
+  const a=mbccLoad_(),c=mbccAuditContext_(a),p=mbccAuditPrompt_(c);
+  mbccAssert_(p.includes(c.packetId)&&!p.includes(a.sourceVintage),'Contrato de paquete inválido.');
+  console.log('MBCC COMMITTEE OK | S'+a.week+' | '+c.candidates.length+' candidatos | auditoría ciega | sin envío ni escritura');
 }
