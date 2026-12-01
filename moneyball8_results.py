@@ -102,7 +102,8 @@ def capture_week(league, rosters, matchups, nfl, week, observed_at, closure=None
         ties = s.get("ties", 0)
         if type(ties) is not int or ties < 0: raise ValueError("Invalid ties")
         table.append({"roster_id": r["roster_id"], "wins": s["wins"], "losses": s["losses"], "ties": ties,
-            "pf": score_decimal(s,"fpts","fpts_decimal"), "pa": score_decimal(s,"fpts_against","fpts_against_decimal"),
+            "pf": score_decimal(s,"fpts","fpts_decimal") if all(k in s for k in ("fpts","fpts_decimal")) else None,
+            "pa": score_decimal(s,"fpts_against","fpts_against_decimal") if all(k in s for k in ("fpts_against","fpts_against_decimal")) else None,
             "waiver_position": s.get("waiver_position"), "games_counted": s["wins"]+s["losses"]+ties})
     return {"schemaVersion": 1, "season": int(league["season"]), "week": week,
             "observed_at": observed.isoformat(), "nfl_week": nfl.get("week"),
@@ -126,6 +127,8 @@ def compare_standings(previous, current):
     actual = {r["roster_id"]: r for r in current["official_standings"]}
     if set(expected) != set(actual):
         raise ValueError("Roster IDs changed")
+    if any(r.get(k) is None for r in list(expected.values())+list(actual.values()) for k in ("pf","pa")):
+        return {"status": "INSUFFICIENT_DATA", "differences": None}
     for pair in current["matchups"].values():
         for a,b in (pair, pair[::-1]):
             r = expected[a["roster_id"]]
