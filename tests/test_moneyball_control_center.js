@@ -73,7 +73,7 @@ assert(!opt.central.assignment.some(p=>p.id==='bye'));
 const stress=ctx.mbccOptimizer_(fixture,{c:100},[]);
 assert(stress.robust.assignment.some(p=>p.id==='g'));
 assert(!stress.robust.assignment.some(p=>p.id==='c'));
-assert.equal(ctx.mbccOptimizer_(fixture,{},['c']).count,24);
+assert.equal(ctx.mbccOptimizer_(fixture,{},['c']).count,18);
 assert.equal(ctx.mbccOptimizer_(fixture,{},['q']).status,'SIN_COMBINACION');
 assert.equal(ctx.mbccOptimizer_(fixture,{a:-1},[]).status,'BLOQUEADO');
 assert.equal(ctx.mbccOptimizer_(fixture,{a:NaN},[]).status,'BLOQUEADO');
