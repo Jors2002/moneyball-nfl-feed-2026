@@ -294,3 +294,12 @@ const futureCtx={...eventCtx,rows:[...pbpRows,{week:9,team:'PIT',opponent:'BAL',
 assert.equal(ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,futureCtx).components.events,eventD.components.events);
 assert.equal(ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,{status:'MISSING'}).eventStatus,'EVENTOS_INSUFICIENTES_USA_RECIENTE');
 console.log('KDEF_EVENTS_OK: component forecasts use only previous weeks, missing PBP fallback explicit');
+
+const target85=ctx.mbstPointAccuracy_([0,10,20,-2,50],[5,13,27,0,1]);
+assert.equal(JSON.stringify(target85.hits),JSON.stringify({"3":2,"5":3,"7":4}));
+assert.equal(target85.rates["5"],.6);
+assert.equal(ctx.mbstPointAccuracy_([],[]).rates["5"],null);
+assert.equal(ctx.mbstPointAccuracy_(Array(20).fill(0),[...Array(17).fill(0),20,20,20]).goal_met_on_sample,false);
+assert.throws(()=>ctx.mbstPointAccuracy_([null],[0]),/conciliados/);
+assert.equal(ctx.mbstMetrics_(replay,'K').pointAccuracy.adaptive.n,replay.filter(x=>x.position==='K').length);
+console.log('TARGET85_KDEF_OK: fixed denominator, explicit missing and strict goal threshold');
