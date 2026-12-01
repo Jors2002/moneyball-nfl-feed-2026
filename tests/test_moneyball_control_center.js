@@ -169,3 +169,14 @@ const marketFile={...file(marketRec),getName:()=> '_MBCC_MARKET_'+marketRec.mark
 assert.equal(ctx.mbccMarketRead_(marketFile).marketId,marketRec.marketId);
 assert.throws(()=>ctx.mbccMarketRead_({...marketFile,getBlob:()=>({getDataAsString:()=>JSON.stringify({...marketRec,week:14})})}),/Integridad/);
 console.log('CONTROL_CENTER_SUITE_OK: eight modules, source journal, roster ownership, archived market reference and observed zero, six browser scripts');
+
+const refreshUrl='https://script.google.com/macros/s/TEST_Deployment-123/exec';
+const refreshHtml=ctx.mbccSuiteHtml_(b,refreshUrl);
+assert(refreshHtml.includes('href="'+refreshUrl+'" target="_top">Actualizar</a>'));
+assert(!refreshHtml.includes('location.reload()'));
+assert(!refreshHtml.includes('id="reload"'));
+assert(!ctx.mbccRefreshLink_('javascript:alert(1)').includes('href='));
+assert(!ctx.mbccRefreshLink_('https://script.google.com.evil.test/macros/s/test/exec').includes('href='));
+assert(!ctx.mbccRefreshLink_(null).includes('href='));
+assert(ctx.mbccRefreshLink_('https://script.google.com/macros/s/test/dev').includes('target="_top"'));
+console.log('CONTROL_CENTER_REFRESH_OK: explicit top navigation, no iframe reload, URL gate and fallback');
