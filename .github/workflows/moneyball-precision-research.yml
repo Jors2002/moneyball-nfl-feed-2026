@@ -1,0 +1,49 @@
+name: Moneyball precision research
+on:
+  pull_request:
+    paths:
+      - 'moneyball_precision_lab.py'
+      - 'tests/test_moneyball_precision_lab.py'
+      - '.github/workflows/moneyball-precision-research.yml'
+permissions:
+  contents: read
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_moneyball_precision_lab.py
+      - name: Reproduce public historical inputs
+        run: |
+          python - <<'PY'
+          from moneyball8_cache import fetch
+          from pathlib import Path
+          import json
+          provenance=[]
+          for year in range(2023,2027):
+              path=Path('.cache/moneyball8')/f'stats_player_week_{year}.csv'
+              provenance.append(fetch(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv',path,immutable=year<2026))
+          Path('precision-provenance.json').write_text(json.dumps(provenance,indent=2))
+          PY
+      - name: Run retrospective calibration
+        run: |
+          python moneyball_precision_lab.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --pass-int-points -1 --season 2026 --through 12 --output precision-report.json
+          python - <<'PY'
+          import json
+          r=json.load(open('precision-report.json'))
+          for x in r['summary']:
+              if x['season']>=2024:
+                  print('PRECISION_RESULT',json.dumps(x,separators=(',',':')))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: precision-retrospective
+          path: |
+            precision-report.json
+            precision-provenance.json
+          if-no-files-found: error
