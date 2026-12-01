@@ -148,6 +148,9 @@ def score_components(settings, components, observed_points=None):
     """Only exact Sleeper-key counts supplied by verified source; no inferred zeros."""
     if not isinstance(settings, dict) or not isinstance(components, dict):
         raise ValueError("Expected scoring objects")
+    # An absent or disabled configuration must never reconcile a zero score.
+    if not settings or not any(_decimal(v) != 0 for v in settings.values()):
+        return {"status":"INCOMPLETE","missing":["ACTIVE_SCORING_SETTINGS"],"calculated":None,"delta":None}
     missing = []
     total = Decimal(0)
     for k, coefficient in settings.items():
