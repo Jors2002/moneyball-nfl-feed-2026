@@ -588,8 +588,9 @@ function mbcc31Recommendation_(a){
 function mbcc31Alerts_(a){
   const esc=mbccEsc_,g=a.gmReview||{},alerts=g.status==='CONDITIONAL_GM_REVIEW'?g.alerts:[],by=new Map(a.rows.map(p=>[p.id,p]));
   const cards=alerts.map(x=>'<article class="mb31-alert mb34-tone" data-tone="'+mbcc34Status_(a,by.get(x.id)).tone+'"><strong>'+esc(by.get(x.id).name)+'</strong><span class="mb31-pill">'+esc(x.label)+'</span><p>'+esc(x.reason)+'</p><details><summary>Fuente</summary><p class="mb31-wrap">'+esc(x.source)+'</p></details></article>').join('');
+  const medical=a.rows.filter(p=>['ABSENT','Q','D','RECOVERY','OTHER'].includes(p.medical?.code)&&p.state!=='EXCLUDED_BYE').sort((a,b)=>Number(b.medical.blocked)-Number(a.medical.blocked)).map(p=>'<article class="mb31-alert mb34-tone" data-tone="'+(p.medical.blocked?'danger':p.medical.code==='Q'?'pending':'risk')+'"><strong>'+esc(p.name)+'</strong><span class="mb31-pill">'+esc(p.medical.label)+'</span>'+mbcc35MedicalHtml_(p)+'</article>').join('');
   const byes=a.rows.filter(p=>p.state==='EXCLUDED_BYE').map(p=>'<article class="mb31-alert mb34-tone" data-tone="calendar"><strong>'+esc(p.name)+'</strong><span class="mb31-pill">BYE</span><p>No juega esta semana.</p></article>').join('');
-  return '<section><h2>En qué estar atentos</h2>'+(cards||'<p>Sin revisión médica vigente. No significa que todos estén sanos.</p>')+byes+'</section>';
+  return '<section><h2>En qué estar atentos</h2>'+(medical||cards?'':'<p>Sin alertas médicas visibles; no equivale a activos confirmados.</p>')+medical+cards+byes+'</section>';
 }
 function mbcc31Hunch_(a){
   const esc=mbccEsc_,fmt=mbccFmt_,g=a.gmReview||{},h=g.status==='CONDITIONAL_GM_REVIEW'?g.hunches:[],by=new Map(a.rows.map(p=>[p.id,p]));
@@ -688,7 +689,7 @@ function mbcc34Reference_(a,p){
 function mbcc34Status_(a,p){
  const g=a.gmReview||{},valid=g.status==='CONDITIONAL_GM_REVIEW',alert=valid?g.alerts.find(x=>x.id===p.id):null,watch=valid?g.hunches.find(x=>x.id===p.id):null,ref=mbcc34Reference_(a,p);
  const status=(tone,label)=>({tone,label,alert,watch,ref,recommended:valid&&g.lineup.includes(p.id)});
- if(p.slot==='IR'||p.state==='IR')return status('neutral','En IR');
+ if(p.slot==='IR'||p.state==='IR')return status('neutral','En IR fantasy');
  if(p.state==='EXCLUDED_BYE')return status('calendar','Descanso (BYE)');
  const m=p.medical||{};
  if(m.blocked===true)return status('danger',m.label);
@@ -697,7 +698,7 @@ function mbcc34Status_(a,p){
  if(alert){
   // Free-form GM labels are dated observations, not official availability codes.
   const label=alert.label;
-  if(/lesi[oó]n|pantorrilla|questionable|hombro|revisar pie|revisar rol|injury/i.test(label))return status('risk',label);
+  if(/lesi[oó]n|pantorrilla|questionable|hombro|revisar pie|revisar rol|injury|dolor|doubtful|out\b|conmoci[oó]n/i.test(label))return status('risk',label);
   if(/lunes|horario|partido/i.test(label)&&m.code!=='CLEAR')return status('calendar',label);
   if(m.code==='CLEAR'&&/lunes|horario|partido/i.test(label))return status('positive','Healthy · sin lesión reportada');
   return status('pending',label);
@@ -774,11 +775,12 @@ function mbcc35Medical_(snapshot,id){
  const missing={code:'UNKNOWN',label:'Salud por confirmar',blocked:false};
  if(!snapshot||!Object.prototype.hasOwnProperty.call(snapshot.byId,id))return missing;
  const p=snapshot.byId[id];
- if(!p||p.designationPresent!==true||!(p.designation===null||typeof p.designation==='string'))return missing;
+ if(!p)return missing;
  const d=(p.designation||'').trim().toLowerCase(),status=String(p.rosterStatus||'').trim().toLowerCase();
  const result=(code,label,blocked=false)=>({code,label,blocked,observedAt:snapshot.observedAt,designation:p.designation,practice:p.practice,previousRisk:p.lastRisk});
  // Specific absence designations take precedence; NFL roster status is distinct from fantasy IR.
  if(['ir','injured reserve','pup','nfi','suspended','sus'].includes(d)||['ir','injured reserve','pup','nfi','suspended'].includes(status))return result('ABSENT',p.designation||p.rosterStatus,true);
+ if(p.designationPresent!==true||!(p.designation===null||typeof p.designation==='string'))return missing;
  if(d==='out'||d==='o')return result('ABSENT','OUT · Sleeper',true);
  if(d==='doubtful'||d==='d')return result('D','Doubtful · Sleeper');
  if(d==='questionable'||d==='q')return result('Q','Questionable · Sleeper');
@@ -790,7 +792,7 @@ function mbcc35Medical_(snapshot,id){
 }
 function mbcc35MedicalHtml_(p){
  const m=p.medical;if(!m?.observedAt)return '';
- return '<div class="mb35-source"><small>Salud · Sleeper: '+mbccEsc_(m.observedAt)+' UTC</small>'+(m.practice?'<small>Práctica en catálogo: '+mbccEsc_(m.practice)+' (fecha del reporte no verificada)</small>':'')+(m.code==='RECOVERY'?'<small>Designación reciente: '+mbccEsc_(m.previousRisk||'N/D')+'</small>':'')+'</div>';
+ return '<div class="mb35-source"><small>'+mbccEsc_(m.label)+' · Sleeper</small><small>Consultado: '+mbccEsc_(m.observedAt)+' UTC</small>'+(m.practice?'<small>Práctica en catálogo: '+mbccEsc_(m.practice)+' (fecha del reporte no verificada)</small>':'')+(m.code==='RECOVERY'?'<small>Designación reciente: '+mbccEsc_(m.previousRisk||'N/D')+'</small>':'')+'</div>';
 }
 function mbcc35FullHtml_(a){
  if(typeof mbstFullHtml_!=='function')return '';
