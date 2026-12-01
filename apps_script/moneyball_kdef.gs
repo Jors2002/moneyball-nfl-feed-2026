@@ -13,7 +13,7 @@ function mbstTeam_(x){return ({LA:'LAR',JAC:'JAX',WSH:'WAS',OAK:'LV',SD:'LAC',ST
 function mbstMean_(xs){return xs.length?xs.reduce((s,x)=>s+x,0)/xs.length:null;}
 function mbstCsv_(text,parse,required){
  const table=parse(text),head=table.shift();mbccAssert_(head&&new Set(head).size===head.length&&required.every(k=>head.includes(k)),'K/DEF: columnas de fuente incompletas.');
- return table.filter(r=>r.length===head.length).map(r=>Object.fromEntries(head.map((k,i)=>[k,r[i]])));
+ return table.filter(r=>r.some(x=>x!=='')).map(r=>{mbccAssert_(r.length===head.length,'Fila CSV incompleta.');return Object.fromEntries(head.map((k,i)=>[k,r[i]]));});
 }
 function mbstCount_(x){return typeof x==='string'&&/^\d+$/.test(x)?Number(x):null;}
 function mbstRules_(s){
@@ -67,7 +67,7 @@ function mbstPredict_(history,pos,id,opponent,week){
  const rec=(recent.reduce((s,r)=>s+r.actual,0)+2*avg)/(recent.length+2);
  const effect=opp.length?(opp.reduce((s,r)=>s+r.actual-avg,0)/(opp.length+6)):0;
  return {components:{season:season,recent:rec,matchup:rec+.5*effect},sample:own.length,opponentSample:opp.length,
-   recentActual:recent.map(r=>({week:r.week,points:r.actual})),opportunity:pos==='K'?{fgAttempts:mbstMean_(recent.map(r=>r.event.fgAttempts)),patAttempts:mbstMean_(recent.map(r=>r.event.patAttempts)),fgRate:recent.reduce((s,r)=>s+r.event.fgMade,0)/Math.max(1,recent.reduce((s,r)=>s+r.event.fgAttempts,0))}:null};
+   recentActual:recent.map(r=>({week:r.week,points:r.actual})),opportunity:pos==='K'?{fgAttempts:mbstMean_(recent.map(r=>r.event.fgAttempts)),patAttempts:mbstMean_(recent.map(r=>r.event.patAttempts)),fgRate:recent.reduce((s,r)=>s+r.event.fgAttempts,0)>0?recent.reduce((s,r)=>s+r.event.fgMade,0)/recent.reduce((s,r)=>s+r.event.fgAttempts,0):null}:null};
 }
 function mbstWeights_(errors,pos,week){
  const e=errors.filter(r=>r.position===pos&&r.week<week&&r.week>=week-8);
@@ -137,4 +137,37 @@ function mbstLoad_(a,radar){
  mbccAssert_(recordHash===mbccAuditHash_(body)&&r.authorization===false&&r.schemaVersion===MBST_VERSION,'Integridad K/DEF inválida.');
  if(r.week!==a.week||r.referenceVintage!==a.sourceVintage||r.scoringHash!==mbccAuditHash_(mbstRules_(radar.scoring_settings))||a.gate!=='REFERENCIAS_CONDICIONALES'||Date.now()-Date.parse(r.generatedAt)>36*3600000||Date.parse(r.generatedAt)>Date.now())return {status:'STALE',reason:'Actualizar modelos K/DEF; semana, scoring, frescura o vintage cambiaron.'};
  return {...r,status:'SHADOW'};
+}
+
+/** Additive optimization: all known K/DST choices x offensive sets.
+ * No win probability; offense and special teams use different scoring bases.
+ */
+function mbstFull_(a,solve){
+ const m=a.specialTeams||{},r=solve(a,{},[]),missing=[],excluded=[],groups={K:[],DEF:[]};
+ if(m.status!=='SHADOW')return {status:'PENDING',reason:m.reason||'Sin modelos K/DEF vigentes.'};
+ for(const p of a.rows){
+  const v=m.byId[p.id],pos=['K','DEF'].includes(p.position)?p.position:v?.position;
+  if(p.slot==='IR'||p.state==='IR'||p.state==='EXCLUDED_BYE'){excluded.push(p.name);continue;}
+  if(!['K','DEF'].includes(pos))continue;
+  if(v?.state==='BYE_OR_SCHEDULE_UNVERIFIED'){missing.push(p.name+' (bye/calendario sin confirmar)');continue;}
+  if(!v||v.position!==pos||v.state!=='CONDITIONAL_REFERENCE_ONLY'||!mbstNum_(v.points)||v.decisionAuthorized!==false){missing.push(p.name);continue;}
+  groups[pos].push({id:p.id,name:p.name,points:v.points,opponent:v.opponent,interval80:v.interval80,sample:v.sample,opportunity:v.opportunity});
+ }
+ for(const p of a.rows)if(p.position==='N/D'&&p.slot!=='IR'&&!m.byId[p.id])missing.push(p.name+' (posición sin verificar)');
+ for(const pos of ['K','DEF'])groups[pos].sort((x,y)=>y.points-x.points||x.id.localeCompare(y.id));
+ if(!r.central||!groups.K.length||!groups.DEF.length)return {status:'INCOMPLETE',reason:'No hay nueve posiciones con referencias utilizables.',groups,missing,excluded};
+ const k=groups.K[0],def=groups.DEF[0],off=r.central.totals.adaptive,ownK=groups.K.find(x=>a.rows.some(p=>p.id===x.id&&p.slot==='K')),ownD=groups.DEF.find(x=>a.rows.some(p=>p.id===x.id&&p.slot==='DEF'));
+ const gm=a.gmReview?.status==='CONDITIONAL_GM_REVIEW'?a.gmReview.lineup:null;
+ const gmK=gm&&groups.K.find(x=>x.id===gm[7]),gmD=gm&&groups.DEF.find(x=>x.id===gm[8]),gmOff=gm&&gm.slice(0,7).map(id=>a.rows.find(p=>p.id===id)?.adaptive);
+ const gmTotal=gmK&&gmD&&gmOff.every(mbstNum_)?gmOff.reduce((s,x)=>s+x,0)+gmK.points+gmD.points:null;
+ return {status:'CONDITIONAL_MIXED_SCORING',authorization:false,groups,missing:[...new Set([...missing,...r.missing.filter(x=>!/fijo no verificable/.test(x))])],excluded,
+  combinations:r.count*groups.K.length*groups.DEF.length,offense:off,k,def,total:off+k.points+def.points,
+  actual:r.current&&ownK&&ownD?r.current.adaptive+ownK.points+ownD.points:null,gmTotal,
+  assignment:[...r.central.assignment,{slot:'K',id:k.id,name:k.name},{slot:'DEF',id:def.id,name:def.name}]};
+}
+function mbstFullHtml_(a){
+ const esc=mbccEsc_,fmt=mbccFmt_,f=mbstFull_(a,mbccOptimizer_),m=a.specialTeams||{};
+ const cards=f.groups?['K','DEF'].map(pos=>'<article class="ux-mini"><h3>'+pos+'</h3>'+ (f.groups[pos].map(p=>'<div class="mb31-bar-label"><strong>'+esc(p.name)+'</strong><b>'+fmt(p.points)+'</b></div><small>vs. '+esc(p.opponent)+' · '+esc(p.sample)+' juegos observados</small><p></p>').join('')||'<p>Sin referencias verificadas.</p>')+'</article>').join(''):'';
+ const metrics=m.metrics?'<details><summary>Pruebas históricas del modelo K/DEF</summary><p>K: '+esc(m.metrics.K.n)+' pares, error absoluto medio '+fmt(m.metrics.K.mae.adaptive)+' pts. DEF: '+esc(m.metrics.DEF.n)+' pares, error absoluto medio '+fmt(m.metrics.DEF.mae.adaptive)+' pts. K conciliados '+esc(m.reconciliation.matched)+'; discrepancias excluidas '+esc(m.reconciliation.mismatched)+'.</p><p>Replay retrospectivo; no prueba prospectiva ni superioridad frente al mercado.</p></details>':'';
+ return '<section class="mbst-full"><h2>Equipo completo · K y DEF</h2><p class="muted">Referencias especializadas, no confirmación médica ni de disponibilidad.</p>'+(f.total!==undefined?'<div class="mb31-total"><strong>'+fmt(f.total)+'</strong><small>máximo matemático de referencias mixtas</small></div><p>'+esc(f.combinations)+' selecciones de nueve jugadores con datos · Actual '+fmt(f.actual)+' · GM '+fmt(f.gmTotal)+'</p><details><summary>Ver combinación matemática</summary><p>'+esc(f.assignment.map(p=>p.slot+': '+p.name).join(' · '))+'</p></details>':'<p>'+esc(f.reason||'Datos insuficientes')+'</p>')+'<div class="ux-results">'+cards+'</div>'+(f.missing?.length?'<p>Sin referencia: '+esc(f.missing.join(', '))+'</p>':'')+metrics+'<p class="ux-note">La ofensiva conserva scoring estadístico nflverse; K se concilia con Sleeper y DEF aprende de puntos reales observados. La suma no certifica scoring BRR completo. No reemplaza la recomendación del GM ni ejecuta cambios.</p></section>';
 }
