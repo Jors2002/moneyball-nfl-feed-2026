@@ -88,3 +88,29 @@ def test_schedule_rejects_partial():
     d = pd.DataFrame([dict(season=2026, game_type="REG", game_id="x", week=13)])
     with pytest.raises(ValueError):
         earliest_kickoff(d, 2026, 13)
+
+
+def test_archive_feedback_uses_latest_pre_kickoff_and_no_double_count(tmp_path, monkeypatch):
+    import moneyball8_learning as learning
+    from datetime import datetime, timezone
+    monkeypatch.setattr(learning, "earliest_kickoff",
+                        lambda *args: datetime(2026, 11, 22, tzinfo=timezone.utc))
+    scoring = {"basis": "nflverse_ppr", "pass_int_points": -1}
+    def vintage(day, point):
+        return dict(season=2026, asOfWeek=11, targetWeek=12, scoring=scoring,
+                    policy=learning.POLICY,
+                    generatedAt=f"2026-11-{day}T00:00:00+00:00",
+                    bySleeper={"1": {"gsisId": "0", "position": "RB",
+                                      "components": dict.fromkeys(MODELS, point),
+                                      "adaptive": point}})
+    archive(tmp_path, vintage(19, 9))
+    chosen = archive(tmp_path, vintage(20, 8))
+    archive(tmp_path, vintage(23, 1))  # late: never feeds back
+    h = pd.DataFrame([dict(season=2026, week=12, player_id="0",
+                           position="RB", fantasy_points_ppr=0.0)])
+    feedback, coverage = learning.archived_feedback(tmp_path, h, None, 2026, 12, scoring)
+    assert coverage == [{"week": 12, "archive": chosen.stem, "eligible": 1, "matched": 1}]
+    assert feedback.iloc[0].actual == 0 and feedback.iloc[0][ADAPTIVE] == 8
+    combined = learning.combine_feedback(replay(sample()), feedback)
+    assert len(combined[combined.week == 12]) == 1
+    assert len(combined[combined.week < 12]) == 80
