@@ -51,3 +51,40 @@ assert.throws(()=>ctx.mbccOwner_(),/denegado/);
 ctx.Session.getActiveUser=()=>({getEmail:()=> 'owner@example.invalid'});
 ctx.mbccOwner_();
 console.log('CONTROL_CENTER_OK: real public artifact contracts; synthetic private roster; hash mismatch, stale radar, bye, true zero, escaped HTML, cutoff and owner gate verified.');
+
+const row=(id,position,slot,base,adaptive,state='CONDITIONAL_REFERENCE_ONLY')=>({id,name:id,position,slot,base,adaptive,state});
+const fixture={gate:'REFERENCIAS_CONDICIONALES',rows:[
+ row('q','QB','QB',10,10),row('a','RB','RB1',20,20),row('b','RB','RB2',17,17),
+ row('c','RB','BANCA',13,15),row('d','RB','BANCA',5,6),
+ row('e','WR','WR1',15,15),row('f','WR','WR2',14,14),row('g','WR','WRRB_FLEX',11,11),
+ row('h','WR','BANCA',10,10),row('t','TE','TE',12,12),
+ row('k','K','K',null,null,'SIN_MODELO'),row('def','DEF','DEF',null,null,'SIN_MODELO'),
+ row('bye','WR','BANCA',null,null,'EXCLUDED_BYE'),row('def2','DEF','BANCA',null,null,'SIN_MODELO')]};
+const opt=ctx.mbccOptimizer_(fixture,{},[]);
+assert.equal(opt.count,48);
+assert.equal(opt.status,'OPTIMO_OFENSIVO_CONDICIONAL');
+assert.equal(opt.authorization,false);
+assert.equal(opt.current.adaptive,99);
+assert.equal(opt.central.totals.adaptive,103);
+assert.equal(opt.centralDelta,4);
+assert.equal(opt.fixed.length,2);
+assert.equal(new Set(opt.central.assignment.map(p=>p.id)).size,7);
+assert(!opt.central.assignment.some(p=>p.id==='bye'));
+const stress=ctx.mbccOptimizer_(fixture,{c:100},[]);
+assert(stress.robust.assignment.some(p=>p.id==='g'));
+assert(!stress.robust.assignment.some(p=>p.id==='c'));
+assert.equal(ctx.mbccOptimizer_(fixture,{},['c']).count,24);
+assert.equal(ctx.mbccOptimizer_(fixture,{},['q']).status,'SIN_COMBINACION');
+assert.equal(ctx.mbccOptimizer_(fixture,{a:-1},[]).status,'BLOQUEADO');
+assert.equal(ctx.mbccOptimizer_(fixture,{a:NaN},[]).status,'BLOQUEADO');
+assert.equal(ctx.mbccOptimizer_({...fixture,gate:'REVISAR_BLOQUEOS'}, {}, []).status,'BLOQUEADO');
+const partial=JSON.parse(JSON.stringify(fixture));partial.rows.find(p=>p.id==='h').adaptive=null;
+assert.equal(ctx.mbccOptimizer_(partial,{},[]).status,'COBERTURA_INCOMPLETA');
+const neg=JSON.parse(JSON.stringify(fixture));neg.rows[0].adaptive=-1;
+assert.equal(ctx.mbccOptimizer_(neg,{q:100},[]).current.stress,87);
+assert(html.includes('Lineup Optimizer'));
+assert(html.includes('Comité IA'));
+const scripts=[...html.matchAll(/<script(?: [^>]+)?>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+assert.equal(scripts.length,3);
+JSON.parse(scripts[0]);new vm.Script(scripts[1]);new vm.Script(scripts[2]);
+console.log('CONTROL_CENTER_OPTIMIZER_OK: 48 distinct selections, fixed K/DEF, stress, omission, missing data and browser script syntax');
