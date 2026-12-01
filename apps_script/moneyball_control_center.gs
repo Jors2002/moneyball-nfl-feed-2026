@@ -4,7 +4,7 @@
  * Define moneyballControlConfig_ in a private project file (never GitHub).
  * No Sleeper writes, triggers, API keys, or private data published.
  */
-const MBCC_VERSION = '1.2.0';
+const MBCC_VERSION = '2.0.0';
 const MBCC_BASE = 'https://raw.githubusercontent.com/Jors2002/moneyball-nfl-feed-2026/main/data/';
 const MBCC_SLOTS = ['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX','K','DEF'];
 
@@ -84,7 +84,7 @@ function mbccBuild_(radar,view,shadow,receipt,hashes,c,now) {
     auditScoring:Object.fromEntries(['rec','pass_td','pass_int','fum_lost','rush_yd','rec_yd','pass_yd','rush_td','rec_td'].map(k=>[k,mbccNumber_(radar.scoring_settings[k])?radar.scoring_settings[k]:null])),
     rows:rows,counts:view.counts||{},previousWeek:radar.previousWeek,
     rosterCount:rows.length,decisionAuthorized:false,injuries:radar.injuryStatus,receiptStatus:receipt.status,
-    sourceVintage:view.referenceVintage};
+    sourceVintage:view.referenceVintage, suite:mbccSuiteData_(radar,view,c,gate.state)};
 }
 function mbccLoad_() {
   mbccOwner_();
@@ -121,7 +121,7 @@ function mbccHtml_(a) {
     'const A=document.getElementById("p1"),B=document.getElementById("p2"),R=document.getElementById("risk");if(B.options.length>1)B.selectedIndex=1;function calc(){document.getElementById("pct").textContent=R.value+"%";const out=document.getElementById("delta");if(!A.value||!B.value){out.textContent="Sin dos referencias utilizables.";return}const x=Number(A.value)*(1-Number(R.value)/100),y=Number(B.value);out.textContent="A: "+x.toFixed(2)+" · B: "+y.toFixed(2)+" · Diferencia A−B: "+(x-y).toFixed(2)+" puntos";}for(const el of [A,B,R])el.addEventListener("input",calc);calc();document.getElementById("reload").addEventListener("click",()=>location.reload());</script></body></html>';
 }
 function doGet() {
-  try {return HtmlService.createHtmlOutput(mbccHtml_(mbccLoad_())).setTitle('Moneyball Omega | Control Center').addMetaTag('viewport','width=device-width, initial-scale=1');}
+  try {return HtmlService.createHtmlOutput(mbccSuiteHtml_(mbccLoad_())).setTitle('Moneyball Omega | Control Center').addMetaTag('viewport','width=device-width, initial-scale=1');}
   catch(e){return HtmlService.createHtmlOutput('<h1>Moneyball · Control de seguridad</h1><p>'+mbccEsc_(e.message)+'</p><p>No se muestran datos ni se autoriza ninguna decisión. Verifica cuenta y fuentes.</p>').setTitle('Moneyball | Revisión requerida');}
 }
 
@@ -130,7 +130,7 @@ function mbccOptimizer_(a, risk, excluded) {
   risk=risk||{};excluded=excluded||[];
   const out={status:'CONDICIONADO',authorization:false,count:0,missing:[],excluded:[],fixed:[],current:null,central:null,robust:null,top:[],reason:''};
   const num=x=>typeof x==='number'&&Number.isFinite(x);
-  if(a.gate!=='REFERENCIAS_CONDICIONALES'){out.status='BLOQUEADO';out.reason='Fuentes desactualizadas o ventana pregame cerrada.';return out;}
+  if(a.gate!=='REFERENCIAS_CONDICIONALES'||(a.kickoff&&(Date.now()>=Date.parse(a.kickoff)||Date.now()-Date.parse(a.observedAt)>3*3600000||Date.now()-Date.parse(a.generatedAt)>36*3600000))){out.status='BLOQUEADO';out.reason='Fuentes desactualizadas o ventana pregame cerrada.';return out;}
   const slots=['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX'];
   const allowed=[['QB'],['RB'],['RB'],['WR'],['WR'],['TE'],['RB','WR']];
   if(!Array.isArray(a.rows)||a.rows.length>15||new Set(a.rows.map(p=>p.id)).size!==a.rows.length){out.status='BLOQUEADO';out.reason='Roster incompatible.';return out;}
@@ -199,7 +199,7 @@ function mbccOptimizer_(a, risk, excluded) {
 function mbccOptimizerHtml_(a){
   const esc=mbccEsc_;
   const rows=a.rows.map(p=>({id:p.id,name:p.name,position:p.position,slot:p.slot,state:p.state,base:p.base,adaptive:p.adaptive}));
-  const payload=JSON.stringify({week:a.week,gate:a.gate,observedAt:a.observedAt,generatedAt:a.generatedAt,rows:rows,sourceVintage:a.sourceVintage}).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+  const payload=JSON.stringify({week:a.week,gate:a.gate,observedAt:a.observedAt,generatedAt:a.generatedAt,kickoff:a.kickoff,rows:rows,sourceVintage:a.sourceVintage}).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
   const controls=rows.filter(p=>['QB','RB','WR','TE'].includes(p.position)&&mbccNumber_(p.adaptive)).map(p=>'<tr><td>'+esc(p.name)+'</td><td><input aria-label="Reducción '+esc(p.name)+'" data-risk="'+esc(p.id)+'" type="number" min="0" max="100" step="5" value="0"> %</td><td><input type="checkbox" data-omit="'+esc(p.id)+'" aria-label="Excluir '+esc(p.name)+'"></td></tr>').join('');
   return '<section id="optimizer"><h2>Lineup Optimizer · Fase 2</h2><p>Enumera combinaciones ofensivas de siete posiciones. K y DEF se muestran fijos, no se comparan ni se cuentan como cero. Ajusta riesgos hipotéticos; no ejecuta cambios.</p><details><summary>Escenarios de reducción y exclusión hipotética</summary><div class="scroll"><table><thead><tr><th>Jugador</th><th>Reducción de producción</th><th>Excluir</th></tr></thead><tbody>'+controls+'</tbody></table></div></details><p><button id="mbccRun">Calcular escenarios</button> <button id="mbccReset">Restablecer</button></p><div id="mbccResult" aria-live="polite"></div><h2 style="margin-top:22px">Comparación IA · paquete con proyecciones (opcional)</h2><p>Genera evidencia sin revelar nuestra recomendación, récord, identidad de liga ni ID de Drive. Los nombres de los candidatos pueden revelar nuestro roster; decide tú si deseas compartirlos. No se envía nada a Claude ni a otro proveedor.</p><button id="mbccPacket">Preparar paquete</button><textarea id="mbccPacketText" readonly rows="9" style="display:block;width:100%;margin-top:10px;background:#0b1220;color:#e5edf7;border:1px solid #3a526f;border-radius:7px;padding:10px" placeholder="Paquete privado listo para copiar manualmente"></textarea></section>'+
     '<script type="application/json" id="mbccData">'+payload+'</script><script>(function(){const A=JSON.parse(document.getElementById("mbccData").textContent);const solve='+mbccOptimizer_.toString()+';'+
@@ -334,4 +334,157 @@ function probarComiteControlCenter(){
   const a=mbccLoad_(),c=mbccAuditContext_(a),p=mbccAuditPrompt_(c);
   mbccAssert_(p.includes(c.packetId)&&!p.includes(a.sourceVintage),'Contrato de paquete inválido.');
   console.log('MBCC COMMITTEE OK | S'+a.week+' | '+c.candidates.length+' candidatos | auditoría ciega | sin envío ni escritura');
+}
+
+/** Suite: current private radar + public validated references, without new predictive claims. */
+function mbccSuiteData_(radar,view,c,gate){
+  const n=x=>typeof x==='number'&&Number.isFinite(x);
+  const points=(s,k,d)=>n(s[k])&&n(s[d])?s[k]+s[d]/100:null;
+  const standings=radar.teams.map(t=>({id:t.roster_id,name:t.roster_id===c.rosterId?'Nuestro equipo':((c.teamLabels||{})[t.roster_id]||'Equipo '+t.roster_id),
+    own:t.roster_id===c.rosterId,wins:t.settings?.wins??null,losses:t.settings?.losses??null,ties:t.settings?.ties??null,
+    pf:points(t.settings||{},'fpts','fpts_decimal'),pa:points(t.settings||{},'fpts_against','fpts_against_decimal')}));
+  const rankable=standings.every(t=>[t.wins,t.losses,t.ties,t.pf].every(n));
+  if(rankable)standings.sort((x,y)=>(y.wins+y.ties/2)-(x.wins+x.ties/2)||y.pf-x.pf||x.id-y.id);
+  const own=radar.teams.find(t=>t.roster_id===c.rosterId),owned=new Set(radar.teams.flatMap(t=>[...(t.players||[]),...(t.reserve||[]),...(t.taxi||[])]));
+  const complete=radar.teams.every(t=>Array.isArray(t.players)&&Array.isArray(t.reserve)&&Array.isArray(t.taxi));
+  const free=complete&&gate==='REFERENCIAS_CONDICIONALES'?Object.entries(view.bySleeper).filter(([id,p])=>!owned.has(id)&&p.state==='CONDITIONAL_REFERENCE_ONLY'&&n(p.adaptiveReference)).map(([id,p])=>({name:p.name,position:p.position,team:p.team,projection:p.adaptiveReference})).sort((x,y)=>y.projection-x.projection):[];
+  const st=radar.league_settings||{};
+  const pm=radar.previousMatchups?.find(t=>t.roster_id===c.rosterId);
+  const opp=pm&&radar.previousMatchups.find(t=>t.matchup_id===pm.matchup_id&&t.roster_id!==c.rosterId);
+  return {standings,rankable,rank:rankable?standings.findIndex(t=>t.own)+1:null,free,complete,priority:own?.settings?.waiver_position??null,
+    playoffTeams:st.playoff_teams??null,playoffStart:st.playoff_week_start??null,tradeDeadline:st.trade_deadline??null,waiverType:st.waiver_type??null,
+    irUsed:own?.reserve?.length??null,irSlots:st.reserve_slots??null,
+    last:pm?{points:pm.points??null,against:opp?.points??null,closure:radar.closure}:null,
+    injuryStatus:radar.injuryStatus,claimability:radar.claimability};
+}
+function mbccDocText_(key){
+  mbccOwner_();const c=mbccConfig_(),id=c.docs&&c.docs[key];
+  mbccAssert_(typeof id==='string'&&/^[A-Za-z0-9_-]{20,}$/.test(id),'Configura el documento privado '+key+'.');
+  const doc=DocumentApp.openById(id);return doc.getBody().getText().replace(/\u000b/g,'\n');
+}
+function mbccDecisionList_(s){
+  const begin='BEGIN_MONEYBALL_DECISIONS_JSON',end='END_MONEYBALL_DECISIONS_JSON';
+  mbccAssert_(s.split(begin).length===2&&s.split(end).length===2&&s.indexOf(begin)<s.indexOf(end),'Registro estructurado ambiguo.');
+  const j=JSON.parse(s.split(begin)[1].split(end)[0]);
+  mbccAssert_(Array.isArray(j.decisions)&&new Set(j.decisions.map(d=>d.id)).size===j.decisions.length,'Diario incompatible.');
+  return {count:j.decisions.length,records:j.decisions.slice(-30).reverse().map(d=>({id:String(d.id),date:String(d.decided_at||''),status:String(d.status||''),why:String(d.why||''),source:String(d.source||''),result:String(d.result||''),reversal:String(d.reversal||'')}))};
+}
+function leerModuloControlCenter(key){
+  mbccOwner_();
+  if(key==='journal')return mbccDecisionList_(mbccDocText_('decisions'));
+  if(['scout','usage','agents','state','changes'].includes(key)){
+    const s=mbccDocText_(key);return {text:s.slice(0,40000),truncated:s.length>40000};
+  }
+  if(key==='learning'){
+    const a=mbccLoad_(),r=mbccFetch_('learning/latest_report.json').data;
+    mbccAssert_(r.schemaVersion===1&&r.referenceVintage===a.sourceVintage&&r.productionAuthorized===false&&r.retrospective,'Informe desalineado con el modelo.');
+    const periods=Object.entries(r.retrospective).map(([year,positions])=>({year,rows:Object.entries(positions).map(([pos,p])=>({pos,n:p.n,base:p.metrics?.opportunity_ridge?.mae??null,position:p.metrics?.position_ridge?.mae??null,adaptive:p.metrics?.adaptive_ensemble?.mae??null,efficiency:p.metrics?.efficiency_ridge?.mae??null,coverage:p.interval80_coverage??null}))}));
+    return {periods,coverage:r.coverage,prospective:(r.prospective||[]).slice(-20),feedback:(r.asIssuedFeedback||[]).slice(-20),generatedAt:r.generatedAt,limitations:r.limitations||[]};
+  }
+  throw new Error('Módulo no permitido.');
+}
+function mbccSuiteHtml_(a){
+  const esc=mbccEsc_,fmt=mbccFmt_,s=a.suite||{},active=a.gate==='REFERENCIAS_CONDICIONALES';
+  const slotNames={WRRB_FLEX:'FLEX',BANCA:'Banca'};
+  const offense=a.rows.filter(p=>mbccNumber_(p.adaptive)&&!['BANCA','IR'].includes(p.slot)).sort((x,y)=>y.adaptive-x.adaptive);
+  const top=offense.slice(0,5),scale=Math.max(25,...top.map(p=>p.adaptive));
+  const bars=top.map(p=>'<div class="mb-bar-row"><div>'+esc(p.name)+'</div><b>'+fmt(p.adaptive)+'</b><div class="mb-track"><i style="width:'+Math.max(0,Math.min(100,p.adaptive/scale*100))+'%"></i></div></div>').join('');
+  const metrics=[['Récord',a.record],['Posición estimada',s.rank==null?'N/D':s.rank+'°'],['Waiver',a.priority==null?'N/D':'#'+a.priority],['Semana',a.week]];
+  const stats=metrics.map(([k,v])=>'<div class="mb-metric"><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></div>').join('');
+  const nav=[['lineup','♙','Lineup Optimizer','Titulares y escenarios'],['scout','◎','Scout Radar','Salud, rol y utilización'],['learning','↗','Learning Engine','Error y aprendizaje'],['playoff','♜','Playoff Center','Clasificación y cobertura'],['committee','◇','AI Committee','Auditor independiente'],['market','▥','Market Benchmark','Comparación verificable'],['waivers','⇄','Waiver Intelligence','Candidatos y prioridad'],['journal','▤','Decision Journal','Memoria y decisiones']];
+  const buttons=nav.map(([id,icon,name,sub])=>'<button class="mb-tile" data-page="'+id+'"><span>'+icon+'</span><strong>'+name+'</strong><small>'+sub+'</small></button>').join('');
+  const notices=[];
+  if(!active)notices.push('Referencias bloqueadas: revisa frescura y kickoffs.');
+  if(a.rows.some(p=>p.state==='EXCLUDED_BYE'))notices.push('BYE: '+a.rows.filter(p=>p.state==='EXCLUDED_BYE').map(p=>p.name).join(', ')+'.');
+  notices.push('No hay verificación médica en tiempo real. K y DEF requieren revisión separada.');
+  const starter=a.rows.filter(p=>!['BANCA','IR'].includes(p.slot));
+  const strows=starter.map(p=>'<div class="mb-player"><span>'+esc(slotNames[p.slot]||p.slot)+'</span><strong>'+esc(p.name)+'</strong><b>'+fmt(p.adaptive)+'</b></div>').join('');
+  const stand=(s.standings||[]).map((t,i)=>'<tr'+(t.own?' class="mb-own"':'')+'><td>'+esc(s.rankable?i+1:'—')+'</td><td>'+esc(t.name)+'</td><td>'+esc(t.wins)+'-'+esc(t.losses)+(t.ties?'-'+esc(t.ties):'')+'</td><td>'+fmt(t.pf)+'</td><td>'+fmt(t.pa)+'</td></tr>').join('');
+  const free=(s.free||[]).map(p=>'<tr data-waiver-pos="'+esc(p.position)+'"><td>'+esc(p.name)+'</td><td>'+esc(p.position)+'</td><td>'+esc(p.team)+'</td><td>'+fmt(p.projection)+'</td></tr>').join('');
+  const sourcePanel=(key,title)=>'<details><summary>'+esc(title)+'</summary><button data-doc="'+key+'">Cargar fuente</button><pre id="doc-'+key+'" class="mb-source">Fuente privada; pulsa para consultar.</pre></details>';
+  const legacy=mbccHtml_(a);
+  const start=legacy.indexOf('<section><h2>Roster y alineación actual'),end=legacy.indexOf('<footer>');
+  mbccAssert_(start>=0&&end>start,'Componentes de interfaz incompatibles.');
+  const body=legacy.slice(start,end);
+  const comp=body.indexOf('<section id="committee">'),integ=body.indexOf('<section><h2>Integridad y aprendizaje');
+  mbccAssert_(comp>0&&integ>comp,'Componentes de comité incompatibles.');
+  const lineup=body.slice(0,comp),committee=body.slice(comp,integ);
+  const legacyJs=legacy.slice(legacy.indexOf('<script>',legacy.indexOf('<footer>')),legacy.indexOf('</body>'));
+  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+
+  ':root{color-scheme:dark;--bg:#0a111c;--card:#141e2b;--line:#293848;--muted:#a8b7c9;--green:#45d3a3}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4fb;font:15px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}h1{font-size:28px;letter-spacing:-1px;margin:2px 0}h2{font-size:20px;margin:0 0 12px}h3{font-size:16px;margin:16px 0 8px}p{line-height:1.55;margin:8px 0}small,.muted{color:var(--muted)}button,select,input,textarea{font:inherit;color:inherit;background:#1d2b3b;border:1px solid #35485c;border-radius:8px;padding:10px}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled){border-color:var(--green)}button:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:3px}a{color:var(--green)}section,.mb-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:18px;margin:12px 0}.mb-tag{font-size:11px;color:var(--green);font-weight:700;letter-spacing:2px}.mb-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.mb-metric{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.mb-metric strong{display:block;font-size:25px;margin-top:6px}.mb-metric small{font-size:12px}.mb-alert{border-left:3px solid #d8a95b;background:#221f24;padding:12px 15px;margin:12px 0;border-radius:8px;color:#eed8b5}.mb-bar-row{display:grid;grid-template-columns:1fr auto;gap:6px;margin-top:14px}.mb-bar-row b{font-variant-numeric:tabular-nums}.mb-track{grid-column:1/-1;height:9px;background:#283545;border-radius:9px;overflow:hidden}.mb-track i{display:block;height:100%;background:var(--green);border-radius:9px}.mb-nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.mb-tile{padding:18px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:13px;min-height:110px}.mb-tile span{color:var(--green);font-size:25px;display:block}.mb-tile strong{display:block;font-size:17px;margin:6px 0}.mb-tile small{display:block;font-size:12px}.mb-player{display:grid;grid-template-columns:60px 1fr auto;gap:10px;border-bottom:1px solid var(--line);padding:10px 0}.mb-player span{color:var(--muted)}.mb-player b,.number{color:var(--green)}.mb-own{background:#17352e}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid var(--line)}th{font-size:11px;color:var(--muted);text-transform:uppercase}td small{display:block}.slot{font-size:11px;color:var(--muted)}.compare{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.mb-source{white-space:pre-wrap;overflow-wrap:anywhere;max-height:500px;overflow:auto;color:#d8e2ee;font:13px/1.6 system-ui}.mb-back{margin-bottom:12px}.mb-page[hidden]{display:none!important}summary{cursor:pointer;margin:12px 0}footer{color:var(--muted);font-size:12px;padding:15px 0}textarea{max-width:100%}.mb-tile small,.mb-player span{font-size:12px}@media(max-width:600px){main{padding:13px}.mb-stats{grid-template-columns:repeat(2,1fr)}.mb-tile{padding:13px;min-height:96px}.mb-tile strong{font-size:15px}section,.mb-card{padding:13px}h1{font-size:24px}}'+
+  '</style></head><body><main><header><div><div class="mb-tag">FOOTBALL INTELLIGENCE</div><h1>MONEYBALL OMEGA</h1><small>Control Center · v'+esc(a.version)+'</small></div><div><button data-page="home">Inicio</button> <button id="reload">Actualizar</button></div></header>'+
+  '<div class="mb-page" id="page-home"><div class="mb-stats">'+stats+'</div><div class="mb-alert"><b>'+esc(active?'Datos disponibles · decisiones condicionadas':'Revisión necesaria')+'</b><p>'+esc(notices.join(' '))+'</p><small>Radar: '+esc(a.observedAt)+' · Modelo: '+esc(a.generatedAt)+' (UTC)</small></div><section><h2>Inteligencia predictiva</h2><p class="muted">Modelo adaptativo · S'+esc(a.week)+' · Puntos estadísticos condicionales</p>'+(bars||'<p>Sin referencias vigentes.</p>')+'</section><div class="mb-nav">'+buttons+'</div><section><h2>Mi alineación actual</h2>'+strows+'<p><button data-page="lineup">Ver análisis de alineación</button></p></section></div>'+
+  '<div class="mb-page" id="page-lineup" hidden><button class="mb-back" data-page="home">← Inicio</button><h2>Lineup Optimizer</h2><p class="muted">Primero revisa salud y rol; las diferencias pequeñas no autorizan cambios.</p>'+lineup+'</div>'+
+  '<div class="mb-page" id="page-scout" hidden><button data-page="home">← Inicio</button><section><h2>Scout Radar</h2><p>'+esc(notices.join(' '))+'</p><p>Estado médico: '+esc(s.injuryStatus||'No verificado')+'. Los documentos son fotografías fechadas.</p>'+sourcePanel('scout','Scout y estadísticas')+sourcePanel('usage','Utilización, calendario y riesgos')+sourcePanel('changes','Cambios recientes')+'</section></div>'+
+  '<div class="mb-page" id="page-learning" hidden><button data-page="home">← Inicio</button><section><h2>Learning Engine</h2><p>Error medio en puntos: menor es mejor. Comparación histórica cronológica, no prueba de superioridad futura.</p><button data-learn="learning">Consultar resultados</button><div id="learn-learning"></div></section></div>'+
+  '<div class="mb-page" id="page-playoff" hidden><button data-page="home">← Inicio</button><section><h2>Playoff Center</h2><p>Inicio S'+esc(s.playoffStart)+' · '+esc(s.playoffTeams)+' equipos · Orden estimado por récord y PF, no bracket oficial.</p><div class="scroll"><table><thead><tr><th>#</th><th>Equipo</th><th>Récord</th><th>PF</th><th>PA</th></tr></thead><tbody>'+stand+'</tbody></table></div>'+sourcePanel('state','Estado y calendario de liga')+'<p>No se calculan probabilidades sin un modelo calibrado y bracket verificado.</p></section></div>'+
+  '<div class="mb-page" id="page-committee" hidden><button data-page="home">← Inicio</button>'+committee+'</div>'+
+  '<div class="mb-page" id="page-market" hidden><button data-page="home">← Inicio</button><section><h2>Market Benchmark</h2><p>Comparación interna verificada; superioridad comercial no demostrada. Las proyecciones externas requieren capturas fechadas y scoring comparable.</p><button data-learn="market">Ver evidencia disponible</button><div id="learn-market"></div><p><a target="_blank" rel="noopener noreferrer" href="https://www.fantasypros.com/nfl/rankings/ppr-flex.php">FantasyPros</a> · <a target="_blank" rel="noopener noreferrer" href="https://www.fantasylife.com/nfl/utilization-report/season-stats">Fantasy Life</a> · <a target="_blank" rel="noopener noreferrer" href="https://www.draftsharks.com/">Draft Sharks</a></p>'+mbccMarketHtml_(a)+'</section></div>'+
+  '<div class="mb-page" id="page-waivers" hidden><button data-page="home">← Inicio</button><section><h2>Waiver Intelligence</h2><p>Prioridad #'+esc(s.priority)+' · IR '+esc(s.irUsed)+'/'+esc(s.irSlots)+' · Fecha límite trade S'+esc(s.tradeDeadline)+'</p><p>Solo candidatos del modelo sin dueño en la fotografía. No confirma reclamabilidad ni recomienda altas/bajas.</p><label>Posición <select id="waiverFilter"><option value="">Todas</option><option>QB</option><option>RB</option><option>WR</option><option>TE</option></select></label><div class="scroll"><table><thead><tr><th>Jugador</th><th>Posición</th><th>Equipo</th><th>Adaptativo</th></tr></thead><tbody>'+free+'</tbody></table></div>'+(!free?'<p>Sin candidatos verificables en esta vista.</p>':'')+sourcePanel('agents','Catálogo completo de agentes libres')+'</section></div>'+
+  '<div class="mb-page" id="page-journal" hidden><button data-page="home">← Inicio</button><section><h2>Decision Journal</h2><p>Memoria canónica de Moneyball. Lectura directa, independiente del chat.</p><button id="journalLoad">Consultar decisiones vigentes</button><div id="journalRecords"></div></section></div>'+
+  '<footer>Solo lectura en Sleeper · Comité guarda informes privados por acción explícita. No hay ejecución de movimientos.</footer></main>'+legacyJs+
+  '<script>(function(){const $=id=>document.getElementById(id);function page(id){for(const p of document.querySelectorAll(".mb-page"))p.hidden=p.id!=="page-"+id;window.scrollTo(0,0);}for(const b of document.querySelectorAll("[data-page]"))b.onclick=()=>page(b.dataset.page);function node(tag,text){const x=document.createElement(tag);x.textContent=text;return x;}function fail(target,e){target.textContent="No disponible: "+(e.message||String(e));}for(const b of document.querySelectorAll("[data-doc]"))b.onclick=()=>{const out=$("doc-"+b.dataset.doc);out.textContent="Cargando...";google.script.run.withFailureHandler(e=>fail(out,e)).withSuccessHandler(r=>{out.textContent=r.text+(r.truncated?" | Texto truncado":"");}).leerModuloControlCenter(b.dataset.doc);};$("waiverFilter").onchange=()=>{const v=$("waiverFilter").value;for(const r of document.querySelectorAll("[data-waiver-pos]"))r.hidden=!!v&&r.dataset.waiverPos!==v;};$("journalLoad").onclick=()=>{const out=$("journalRecords");out.textContent="Cargando...";google.script.run.withFailureHandler(e=>fail(out,e)).withSuccessHandler(r=>{out.replaceChildren(node("p",r.count+" decisiones registradas; últimas 30."));for(const d of r.records){const e=document.createElement("details");e.append(node("summary",d.date+" | "+d.status+" | "+d.id),node("p",d.why),node("p","Resultado: "+d.result),node("p","Reversión: "+d.reversal),node("p","Fuentes: "+d.source));out.append(e);}}).leerModuloControlCenter("journal");};for(const b of document.querySelectorAll("[data-learn]"))b.onclick=()=>{const out=$("learn-"+b.dataset.learn);out.textContent="Cargando...";google.script.run.withFailureHandler(e=>fail(out,e)).withSuccessHandler(r=>{out.replaceChildren(node("p","Corte "+r.generatedAt+" | Cobertura "+JSON.stringify(r.coverage)));for(const y of r.periods.slice(-1)){const table=document.createElement("table");const h=document.createElement("tr");for(const t of ["Pos","N","Volumen","Por posición","Eficiencia","Adaptativo","Cobertura 80%"])h.append(node("th",t));table.append(h);for(const p of y.rows){const tr=document.createElement("tr");for(const v of [p.pos,p.n,p.base,p.position,p.efficiency,p.adaptive,p.coverage===null?null:(100*p.coverage).toFixed(1)+"%"])tr.append(node("td",typeof v==="number"?v.toFixed(2):v===null?"N/D":String(v)));table.append(tr);}const w=document.createElement("div");w.className="scroll";w.append(table);out.append(node("h3",y.year),w);}out.append(node("p","Vintages evaluados prospectivamente: "+r.prospective.length),node("p","Feedback de resultados archivados: "+r.feedback.length));for(const x of r.limitations)out.append(node("p",x));}).leerModuloControlCenter("learning");};})();</script></body></html>';
+}
+function probarSuiteControlCenter(){
+  const a=mbccLoad_(),html=mbccSuiteHtml_(a),r=mbccOptimizer_(a,{},[]);
+  mbccAssert_(['lineup','scout','learning','playoff','committee','market','waivers','journal'].every(x=>html.includes('id="page-'+x+'"')),'Faltan módulos.');
+  const d=mbccDecisionList_(mbccDocText_('decisions'));
+  console.log('MBCC SUITE OK | v'+a.version+' | S'+a.week+' | 8 módulos | '+d.count+' decisiones | '+r.count+' combinaciones | sin movimientos');
+}
+
+/** Manual market captures, strictly before first kickoff. No external API or scraping. */
+function mbccMarketRecord_(a,input,now){
+  const txt=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+  mbccAssert_(a.gate==='REFERENCIAS_CONDICIONALES'&&mbccStamp_(now)<mbccStamp_(a.kickoff),'Captura bloqueada: fuera de ventana pregame.');
+  mbccAssert_(input&&txt(input.provider,100)&&txt(input.scoring,500)&&txt(input.url,1500)&&/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#][^\s]*)?$/i.test(input.url),'Proveedor, URL HTTPS y scoring requeridos.');
+  mbccAssert_(txt(input.issuedAt,100)&&/([zZ]|[+-]\d\d:\d\d)$/.test(input.issuedAt)&&mbccStamp_(input.issuedAt)<=mbccStamp_(now),'Fecha de emisión inválida; incluye zona horaria.');
+  mbccAssert_(Array.isArray(input.points)&&input.points.length>0&&input.points.length<=a.rows.length,'Agrega al menos una referencia.');
+  const seen=new Set(),rows=[];
+  for(const x of input.points){
+    const p=a.rows.find(p=>p.id===x.id);
+    mbccAssert_(p&&!seen.has(x.id)&&p.state==='CONDITIONAL_REFERENCE_ONLY'&&mbccNumber_(p.base)&&mbccNumber_(p.adaptive)&&mbccNumber_(x.points)&&Math.abs(x.points)<=150,'Referencia inválida o no comparable.');
+    seen.add(x.id);rows.push({id:p.id,name:p.name,position:p.position,external:x.points,base:p.base,adaptive:p.adaptive});
+  }
+  rows.sort((x,y)=>x.id.localeCompare(y.id));
+  const identity={schemaVersion:1,week:a.week,provider:input.provider.trim(),url:input.url.trim(),scoring:input.scoring.trim(),issuedAt:input.issuedAt,referenceVintage:a.sourceVintage,rows:rows};
+  const record={...identity,marketId:mbccAuditHash_(identity),capturedAt:now,earliestKickoff:a.kickoff,scoringComparableVerified:false,sourceVerified:false,decisionAuthorized:false};
+  return {...record,recordHash:mbccAuditHash_(record)};
+}
+function mbccMarketRead_(f){
+  mbccAssert_(f.getSharingAccess()===DriveApp.Access.PRIVATE&&f.getEditors().length===0&&f.getViewers().length===0,'Archivo de mercado no exclusivamente privado.');
+  const rec=JSON.parse(f.getBlob().getDataAsString('UTF-8')), {recordHash,...body}=rec;
+  mbccAssert_(recordHash===mbccAuditHash_(body)&&f.getName()==='_MBCC_MARKET_'+rec.marketId+'.json'&&rec.schemaVersion===1&&rec.decisionAuthorized===false&&rec.scoringComparableVerified===false&&rec.sourceVerified===false,'Integridad de captura inválida.');
+  return rec;
+}
+function guardarMercadoControlCenter(input){
+  mbccOwner_();const lock=LockService.getScriptLock();mbccAssert_(lock.tryLock(10000),'Archivo ocupado.');
+  try{
+    const a=mbccLoad_(),rec=mbccMarketRecord_(a,input,new Date().toISOString()),folder=mbccAuditFolder_(true);
+    const name='_MBCC_MARKET_'+rec.marketId+'.json',it=folder.getFilesByName(name);
+    if(it.hasNext()){const old=mbccMarketRead_(it.next());mbccAssert_(!it.hasNext(),'Captura duplicada.');return {id:old.marketId,duplicate:true,n:old.rows.length};}
+    const payload=JSON.stringify(rec),f=folder.createFile(name,payload,'application/json');
+    mbccAssert_(f.getBlob().getDataAsString('UTF-8')===payload,'Escritura no conciliada.');mbccMarketRead_(f);
+    return {id:rec.marketId,duplicate:false,n:rec.rows.length};
+  }finally{lock.releaseLock();}
+}
+function mbccMarketGrade_(rec,radar,rosterId){
+  if(rec.week!==radar.previousWeek)return {status:'SIN_RESULTADO_DE_ESTA_SEMANA_EN_RADAR',n:0};
+  const p=radar.previousMatchups?.find(x=>x.roster_id===rosterId)?.players_points||{};
+  const pairs=rec.rows.filter(x=>mbccNumber_(p[x.id]));
+  const mae=k=>pairs.length?pairs.reduce((s,x)=>s+Math.abs(x[k]-p[x.id]),0)/pairs.length:null;
+  return {status:'EXPLORATORIO_SCORING_Y_FUENTE_NO_CERTIFICADOS',n:pairs.length,external:mae('external'),base:mae('base'),adaptive:mae('adaptive'),closure:radar.closure};
+}
+function listarMercadoControlCenter(){
+  mbccOwner_();const c=mbccConfig_(),radar=JSON.parse(DriveApp.getFileById(c.radarFileId).getBlob().getDataAsString('UTF-8'));
+  const folder=mbccAuditFolder_(false);if(!folder)return [];
+  const files=folder.getFiles(),rows=[];let n=0;
+  while(files.hasNext()){const f=files.next();if(!/^_MBCC_MARKET_[a-f0-9]{64}\.json$/.test(f.getName()))continue;mbccAssert_(++n<=500,'Demasiadas capturas; revisar por lotes.');
+    const r=mbccMarketRead_(f);rows.push({id:r.marketId,provider:r.provider,week:r.week,capturedAt:r.capturedAt,n:r.rows.length,grade:mbccMarketGrade_(r,radar,c.rosterId)});}
+  return rows.sort((x,y)=>y.capturedAt.localeCompare(x.capturedAt)).slice(0,20);
+}
+function mbccMarketHtml_(a){
+  const esc=mbccEsc_,eligible=a.rows.filter(p=>p.state==='CONDITIONAL_REFERENCE_ONLY'&&mbccNumber_(p.adaptive)&&mbccNumber_(p.base));
+  const rows=eligible.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+mbccFmt_(p.adaptive)+'</td><td><input aria-label="Puntos externos '+esc(p.name)+'" data-market-id="'+esc(p.id)+'" type="number" min="-150" max="150" step="0.01" placeholder="N/D" style="width:100px"></td></tr>').join('');
+  return '<details><summary>Registrar proyecciones externas antes del partido</summary><p>Introduce referencias de una sola fuente. No se verifica automáticamente su scoring, fecha o contenido. La comparación posterior usa puntos observados del radar y es exploratoria, no prueba de superioridad.</p><p><label>Proveedor <input id="marketProvider" placeholder="Proveedor"></label></p><p><label>URL <input id="marketUrl" type="url" placeholder="https://..."></label></p><p><label>Fecha de emisión con zona <input id="marketIssued" placeholder="2026-12-01T12:00:00-06:00"></label></p><p><label>Scoring declarado <input id="marketScoring" placeholder="PPR, reglas y diferencias"></label></p><div class="scroll"><table><thead><tr><th>Jugador</th><th>Moneyball</th><th>Fuente externa</th></tr></thead><tbody>'+rows+'</tbody></table></div><button id="marketSave"'+(eligible.length?'':' disabled')+'>Archivar captura privada</button></details><button id="marketHistory">Ver capturas y resultados disponibles</button><p id="marketStatus" aria-live="polite"></p><div id="marketList"></div>'+
+  '<script>(function(){const $=id=>document.getElementById(id),status=t=>$("marketStatus").textContent=t;const fail=e=>{status("Error: "+(e.message||String(e)));$("marketSave").disabled=false;$("marketHistory").disabled=false;};$("marketSave").onclick=()=>{const p={provider:$("marketProvider").value,url:$("marketUrl").value,issuedAt:$("marketIssued").value,scoring:$("marketScoring").value,points:Array.from(document.querySelectorAll("[data-market-id]")).filter(x=>x.value.trim()!=="").map(x=>({id:x.dataset.marketId,points:Number(x.value)}))};$("marketSave").disabled=true;status("Archivando...");google.script.run.withFailureHandler(fail).withSuccessHandler(r=>{$("marketSave").disabled=false;status((r.duplicate?"Ya existía":"Guardada")+" | "+r.n+" jugadores | fuente y scoring no verificados");}).guardarMercadoControlCenter(p);};$("marketHistory").onclick=()=>{$("marketHistory").disabled=true;google.script.run.withFailureHandler(fail).withSuccessHandler(rows=>{$("marketHistory").disabled=false;const out=$("marketList");out.replaceChildren();for(const r of rows){const p=document.createElement("p"),g=r.grade;const fmt=x=>typeof x==="number"?x.toFixed(2):"N/D";p.textContent="S"+r.week+" | "+r.provider+" | "+r.n+" capturados | "+g.status+" | "+g.n+" pares | MAE externo "+fmt(g.external)+" / adaptativo "+fmt(g.adaptive)+" / base "+fmt(g.base);out.append(p);}status(rows.length+" capturas recientes.");}).listarMercadoControlCenter();};})();</script>';
 }
