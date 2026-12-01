@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import pandas as pd
 from moneyball8_cache import fetch
+from moneyball8_publication import producer_identity
 from moneyball8_roles import annotate_forecasts, stamp
 from moneyball8_role_data import prepare_histories,overlay_current
 
@@ -89,6 +90,13 @@ def target_week_role_gate(sidecar, byes, active, target_week):
             role['signals'] = ['Previous week BYE; target week scheduled separately; role not yet reverified']
             role['action'] = 'Review role after BYE; do not call target week BYE'
             entry['decisionProjection'] = None
+        elif team not in active and role.get('status') == 'NO_CURRENT_OBSERVATION':
+            # A missing latest observation is not proof of an NFL team change.
+            role['quality'] = 'LATEST_OBSERVATION_MISSING'
+            role['decisionAllowed'] = False
+            role['signals'] = ['Latest completed-week observation missing; team/schedule unresolved, verify separately']
+            role['action'] = 'Refresh utilization and confirm current team; do not use historical projection automatically'
+            entry['decisionProjection'] = None
         elif team not in active:
             role['status'] = 'TARGET_SCHEDULE_UNVERIFIED'
             role['quality'] = 'TEAM_UNVERIFIED'
@@ -139,6 +147,9 @@ def main():
                     'targetScheduleVerified':True,'adjustment':'NOT_PROMOTED','validatedAvailabilityModel':False,
                     'observedZeroPolicy':'Explicit snap row plus positive participation in any phase required'}
     out['dataProvenance']=[snap_meta,games_meta]
+    out['producer']=producer_identity()
+    if out['producer'] != forecast.get('producer'):
+        raise ValueError('Role and forecast producer identity mismatch')
     validation_path=Path(__file__).parent/'data/_MONEYBALL8_ROLE_VALIDATION.json'
     if validation_path.exists():
         audit=json.loads(validation_path.read_text())

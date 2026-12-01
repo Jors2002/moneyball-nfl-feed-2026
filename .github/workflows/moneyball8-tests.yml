@@ -27,6 +27,7 @@ jobs:
       - run: python -m pytest -q
       - run: node tests/test_moneyball8_apps_script.js
       - run: node tests/test_moneyball82_apps_script.js
+      - run: node tests/test_moneyball9_adapters.js
       - name: Verify actual published NFL forecast contract
         run: |
           python - <<'PY'

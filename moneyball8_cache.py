@@ -10,11 +10,35 @@ import json
 from pathlib import Path
 from datetime import datetime, timezone
 from urllib.request import Request, urlopen
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from time import sleep
 
 ALLOWED_HOSTS = {"github.com", "raw.githubusercontent.com"}
 
-def fetch(url, path, *, immutable=False, timeout=30, opener=urlopen):
+def _open_with_retry(url, headers, timeout, opener, attempts, sleeper):
+    """Restart at the canonical URL, never retry an expired signed redirect."""
+    if type(attempts) is not int or not 1 <= attempts <= 5:
+        raise ValueError("attempts must be 1..5")
+    for i in range(attempts):
+        try:
+            return opener(Request(url, headers=headers), timeout=timeout)
+        except HTTPError as exc:
+            if exc.code not in (403, 429, 500, 502, 503, 504, 618) or i == attempts - 1:
+                raise
+            # A conditional request is not useful after an expired redirect.
+            headers = {k: v for k, v in headers.items() if k != "If-None-Match"}
+            wait = min(8, 2 ** i)
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            if retry_after and str(retry_after).isdigit():
+                wait = min(30, max(wait, int(retry_after)))
+            exc.close()
+            sleeper(wait)
+        except (URLError, TimeoutError):
+            if i == attempts - 1:
+                raise
+            sleeper(min(8, 2 ** i))
+
+def fetch(url, path, *, immutable=False, timeout=30, opener=urlopen, attempts=3, sleeper=sleep):
     from urllib.parse import urlparse
     if urlparse(url).scheme != "https" or urlparse(url).hostname not in ALLOWED_HOSTS:
         raise ValueError("Only approved public GitHub data sources allowed")
@@ -34,7 +58,7 @@ def fetch(url, path, *, immutable=False, timeout=30, opener=urlopen):
     if valid and meta.get("etag"):
         headers["If-None-Match"] = meta["etag"]
     try:
-        response = opener(Request(url, headers=headers), timeout=timeout)
+        response = _open_with_retry(url, headers, timeout, opener, attempts, sleeper)
         with response:
             content = response.read(50 * 1024 * 1024 + 1)
             if not content or len(content) > 50 * 1024 * 1024:

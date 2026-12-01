@@ -24,7 +24,7 @@ def _ids(values, name):
     return values
 
 
-def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIBLE):
+def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIBLE, locked_bench_ids=()):
     """Maximize expected points in nine legal slots via exact bitmask DP.
 
     Player schema: id, positions (list), projection, available (bool), bye
@@ -40,6 +40,9 @@ def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIB
     if set(locked_slots) - set(SLOTS):
         raise ValueError("Unknown locked slot")
     _ids(locked_slots.values(), "locked slots")
+    locked_bench = set(_ids(locked_bench_ids, "locked bench"))
+    if locked_bench.intersection(locked_slots.values()):
+        raise ValueError("Player cannot be locked on bench and starting")
     records, missing, excluded = {}, [], []
     for raw in players:
         p = dict(raw)
@@ -56,8 +59,10 @@ def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIB
         if p.get("available") is not None and type(p.get("available")) is not bool:
             raise ValueError("available requires bool or None")
         records[sid] = p
+    if not locked_bench <= set(records):
+        raise ValueError("Locked bench player absent from roster")
     for sid, p in records.items():
-        if p.get("bye") or p.get("reserve") or p.get("available") is False:
+        if sid in locked_bench or p.get("bye") or p.get("reserve") or p.get("available") is False:
             excluded.append(sid)
         elif p.get('roleDecisionAllowed') is False:
             missing.append({'id':sid,'reason':'ROLE_REVIEW_REQUIRED'})
@@ -102,13 +107,13 @@ def _optimize(players, locked_slots=None, slots=SLOTS, eligible_positions=ELIGIB
             "interpretation": "Expected-points optimum conditional on supplied scoring, week, availability and locks; no win probability."}
 
 
-def optimize_lineup(players, locked_slots=None):
+def optimize_lineup(players, locked_slots=None, locked_bench_ids=()):
     """Optimize all nine legal starting slots, requiring K and DEF projections."""
-    result = _optimize(players, locked_slots)
+    result = _optimize(players, locked_slots, locked_bench_ids=locked_bench_ids)
     return {**result, "scope": "NINE_STARTERS", "slots_count": 9}
 
 
-def optimize_offense_conditional(players, locked_slots=None):
+def optimize_offense_conditional(players, locked_slots=None, locked_bench_ids=()):
     """Seven offensive slots ONLY; cannot certify a complete fantasy lineup.
 
     K/DEF scores are explicitly excluded. An offensive-only transaction leaves
@@ -116,14 +121,14 @@ def optimize_offense_conditional(players, locked_slots=None):
     IF their ownership, lineup choices and availability truly remain identical.
     Supplied availability assertions remain assumptions, not medical evidence.
     """
-    result = _optimize(players, locked_slots, SLOTS[:7], ELIGIBLE[:7])
+    result = _optimize(players, locked_slots, SLOTS[:7], ELIGIBLE[:7], locked_bench_ids)
     return {**result, "scope": "SEVEN_OFFENSIVE_STARTERS_ONLY", "slots_count": 7,
             "complete_fantasy_lineup_verified": False,
             "excluded_slots": ["K", "DEF"],
             "interpretation": "Conditional seven-slot offensive scenario; K/DEF unscored and full-lineup legality unverified. Availability, health and schedule require separate verification."}
 
 
-def evaluate_transaction(roster_ids, add_ids, drop_ids, players_by_week, horizons, capacity=14, locked_by_week=None):
+def evaluate_transaction(roster_ids, add_ids, drop_ids, players_by_week, horizons, capacity=14, locked_by_week=None, locked_bench_by_week=None):
     """Compare complete lineups before/after an explicit add/drop across weeks.
 
     ``players_by_week`` maps int weeks to candidate lists using optimize schema.
@@ -147,8 +152,10 @@ def evaluate_transaction(roster_ids, add_ids, drop_ids, players_by_week, horizon
         if len(lookup) != len(rows):
             raise ValueError("Duplicate player in weekly pool")
         missing_ids = sorted((set(roster) | set(after)) - set(lookup))
-        before = optimize_lineup([lookup[sid] for sid in roster if sid in lookup], (locked_by_week or {}).get(week))
-        post = optimize_lineup([lookup[sid] for sid in after if sid in lookup], (locked_by_week or {}).get(week))
+        locks = (locked_by_week or {}).get(week)
+        bench_locks = (locked_bench_by_week or {}).get(week, ())
+        before = optimize_lineup([lookup[sid] for sid in roster if sid in lookup], locks, bench_locks)
+        post = optimize_lineup([lookup[sid] for sid in after if sid in lookup], locks, bench_locks)
         valid = not missing_ids and before["status"] == post["status"] == "OK"
         results[week] = {"status": "OK" if valid else "INSUFFICIENT_DATA", "before": before, "after": post,
                          "missing_ids": missing_ids,
@@ -182,3 +189,94 @@ def evaluate_trade(roster_a, roster_b, give_a, give_b, players_by_week, horizons
             "a": ours, "b": theirs, "executed": False,
             "recommendation": "SCENARIO_ONLY" if ours["status"] == theirs["status"] == "OK" else "DATOS_INSUFICIENTES",
             "championship_probability_delta": None}
+
+
+def compare_lineup_scenarios(players, scenarios, locked_slots=None, locked_bench_ids=()):
+    """Enumerate every distinct legal nine-player selection, then score each
+    fixed lineup under the SAME named scenarios. No scenario probabilities.
+
+    Central comes from the existing projection. Other scenarios are explicit
+    mappings from player ID to finite points (including an explicit zero for
+    an absence, if modeling a fixed lineup with no late swap). Missing values
+    remain unknown; neither a central optimum nor a robust winner is certified
+    when relevant candidates or scenario scores are missing. Caller must
+    verify scoring, availability, locks and evidence for all supplied inputs.
+    """
+    if not isinstance(scenarios, dict) or not {"conservative", "favorable"} <= set(scenarios) or "central" in scenarios:
+        raise ValueError("Explicit conservative and favorable scenarios required; central uses projection")
+    if any(not isinstance(k, str) or not k or not isinstance(v, dict) for k, v in scenarios.items()):
+        raise ValueError("Invalid scenario mapping")
+    players = list(players)
+    if len(players) > 15:
+        raise ValueError("Expected BRR roster of at most 15 including IR")
+    baseline = optimize_lineup(players, locked_slots, locked_bench_ids)
+    records = {str(p["id"]): p for p in players}
+    unknown_ids = {m["id"] for m in baseline["missing"]}
+    excluded = set(baseline["excluded"])
+    eligible = {}
+    for slot, positions in zip(SLOTS, ELIGIBLE):
+        eligible[slot] = sorted(sid for sid, p in records.items()
+            if sid not in unknown_ids and sid not in excluded and
+            {("DEF" if x == "DST" else x) for x in p["positions"]} & positions)
+    locks = {k: str(v) for k,v in (locked_slots or {}).items()}
+    # Most constrained slots first. Deduplicate RB1/RB2, WR1/WR2 and FLEX
+    # permutations by selection; exact locked positions remain immutable.
+    order = sorted(SLOTS, key=lambda s: (s not in locks, len(eligible[s]), SLOTS.index(s)))
+    selected = {}
+    def visit(i, assignment, used):
+        if i == len(order):
+            key = tuple(sorted(used))
+            if key not in selected:
+                selected[key] = {s: assignment[s] for s in SLOTS}
+            return
+        slot = order[i]
+        choices = [locks[slot]] if slot in locks else eligible[slot]
+        for sid in choices:
+            if sid in used or sid not in eligible[slot] or (slot not in locks and sid in locks.values()):
+                continue
+            visit(i+1, {**assignment, slot: sid}, used | {sid})
+    visit(0, {}, set())
+    relevant = set().union(*(set(k) for k in selected)) if selected else set()
+    missing_scores = []
+    for name, values in scenarios.items():
+        if set(values) - set(records):
+            raise ValueError("Scenario contains player outside roster")
+        for sid in sorted(relevant):
+            if not _number(values.get(sid)):
+                missing_scores.append({"scenario": name, "id": sid})
+    rows = []
+    for ids, assignment in sorted(selected.items()):
+        totals = {"central": round(sum(records[sid]["projection"] for sid in ids), 6)}
+        for name, values in scenarios.items():
+            totals[name] = round(sum(values[sid] for sid in ids), 6) if all(_number(values.get(sid)) for sid in ids) else None
+        rows.append({"ids": list(ids), "assignment": assignment, "totals": totals})
+    names = ["central", *scenarios]
+    complete = baseline["status"] == "OK" and bool(rows) and not missing_scores
+    # When coverage is incomplete, named winners are explicitly conditional
+    # on the subset of scoreable candidates. Never authorize them.
+    best = {}
+    for name in names:
+        available = [r for r in rows if r["totals"][name] is not None]
+        best[name] = max(available, key=lambda r: r["totals"][name]) if available else None
+    if complete and abs(best["central"]["totals"]["central"] - baseline["total"]) > 1e-5:
+        raise AssertionError("Exhaustive lineup enumeration disagrees with exact optimizer")
+    for r in rows:
+        vals = r["totals"]
+        r["worst_case"] = min(vals.values()) if all(v is not None for v in vals.values()) else None
+        r["max_regret"] = (round(max(best[n]["totals"][n]-vals[n] for n in names), 6)
+            if complete else None)
+    maximin = max(rows, key=lambda r: (r["worst_case"], r["totals"]["central"])) if complete else None
+    minimax_regret = min(rows, key=lambda r: (r["max_regret"], -r["totals"]["central"])) if complete else None
+    considered = sorted(relevant)
+    # Some eligible players cannot fit any complete legal nine-slot lineup;
+    # surface that separately, rather than silently losing them.
+    no_complete_lineup = sorted(set(records) - excluded - unknown_ids - relevant)
+    return {"status": "OK" if complete else "INSUFFICIENT_DATA",
+            "lineup_count": len(rows), "lineups": rows, "best_by_scenario": best,
+            "maximin": maximin, "minimax_regret": minimax_regret,
+            "conditional_candidates_only": not complete,
+            "coverage": {"considered": considered, "excluded": sorted(excluded),
+                         "unknown_candidates": baseline["missing"], "missing_scenario_scores": missing_scores,
+                         "cannot_fit_complete_lineup": no_complete_lineup},
+            "authorization": False, "championship_probability": None,
+            "interpretation": "Fixed-lineup scenarios; maximin and minimax regret are sensitivity criteria, not probabilities or medical clearance. Recheck exact slots and late swaps before kickoff."}
