@@ -88,6 +88,14 @@ class PrecisionTests(unittest.TestCase):
         row['state']='EXCLUDED_BYE'
         self.assertEqual(attach_precision(view,shadow,{'precisionResearch':p},'hash'),0)
 
+    def test_snap_feature_no_same_week_or_missing_as_zero(self):
+        from moneyball_precision_lab import snap_feature
+        prior=[dict(week=1,share=.8),dict(week=2,share=.9),dict(week=4,share=.8),dict(week=5,share=0)]
+        a=snap_feature(prior,5)
+        self.assertEqual(a,snap_feature(prior[:-1],5))
+        self.assertEqual(a['gap'],1)
+        self.assertIsNone(snap_feature(prior,3))
+
     def test_interval_score(self):
         self.assertAlmostEqual(interval_score(10, 8, 12, 80), 4)
         self.assertAlmostEqual(interval_score(14, 8, 12, 80), 24)

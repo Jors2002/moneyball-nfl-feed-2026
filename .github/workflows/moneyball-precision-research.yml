@@ -29,11 +29,15 @@ jobs:
           for year in range(2023,2027):
               path=Path('.cache/moneyball8')/f'stats_player_week_{year}.csv'
               provenance.append(fetch(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv',path,immutable=year<2026))
+          for year in range(2023,2027):
+              path=Path('.cache/moneyball8')/f'snap_counts_{year}.csv'
+              provenance.append(fetch(f'https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_{year}.csv',path,immutable=year<2026))
+          provenance.append(fetch('https://raw.githubusercontent.com/dynastyprocess/data/master/files/db_playerids.csv',Path('.cache/moneyball8/db_playerids.csv')))
           Path('precision-provenance.json').write_text(json.dumps(provenance,indent=2))
           PY
       - name: Run retrospective calibration
         run: |
-          python moneyball_precision_lab.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --pass-int-points -1 --season 2026 --through 12 --forecast data/learning/latest_forecast.json --output precision-report.json
+          python moneyball_precision_lab.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --pass-int-points -1 --season 2026 --through 12 --forecast data/learning/latest_forecast.json --snaps .cache/moneyball8/snap_counts_2023.csv --snaps .cache/moneyball8/snap_counts_2024.csv --snaps .cache/moneyball8/snap_counts_2025.csv --snaps .cache/moneyball8/snap_counts_2026.csv --crosswalk .cache/moneyball8/db_playerids.csv --output precision-report.json
           python - <<'PY'
           import json
           r=json.load(open('precision-report.json'))

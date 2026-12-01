@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 
 LEVELS = (40, 50, 60, 65, 70, 75, 80, 85, 90, 95)
-METHODS = ('symmetric', 'signed', 'conditional', 'personal', 'role_personal')
+METHODS = ('symmetric', 'signed', 'conditional', 'personal', 'role_personal', 'snap_group', 'snap_local')
 POSITIONS = ('QB', 'RB', 'WR', 'TE', 'K', 'DEF')
 
 
@@ -60,6 +60,33 @@ def role_rows(history):
     return roles, latest
 
 
+def snap_feature(prior, target_week):
+    """Only earlier observed participation; gaps remain unknown, not zero."""
+    recent=[r for r in prior if r['week']<target_week][-4:]
+    if len(recent)<3:
+        return None
+    share=[r['share'] for r in recent]
+    return {'mean':sum(share)/len(share),
+            'risk':max(share)-min(share)+max(0,median(share[:-1])-share[-1]),
+            'gap':target_week-recent[-1]['week']}
+
+
+def snap_features(snap_paths, crosswalk_path, targets):
+    import pandas as pd
+    ids=pd.read_csv(crosswalk_path,low_memory=False)[['pfr_id','gsis_id']].dropna().drop_duplicates()
+    ids=ids[~ids.pfr_id.duplicated(False)&~ids.gsis_id.duplicated(False)]
+    snaps=pd.concat([pd.read_csv(p,low_memory=False) for p in snap_paths],ignore_index=True)
+    snaps=snaps[snaps.game_type=='REG'].merge(ids,left_on='pfr_player_id',right_on='pfr_id',validate='many_to_one')
+    # A zero offensive share is meaningful only with verified participation in another phase.
+    cols=['offense_snaps','defense_snaps','st_snaps','offense_pct']
+    snaps=snaps.dropna(subset=cols)
+    snaps=snaps[(snaps[cols[:3]]>=0).all(axis=1)&(snaps[cols[:3]].sum(axis=1)>0)&snaps.offense_pct.between(0,1)]
+    snaps=snaps[~snaps.duplicated(['gsis_id','season','week'],False)]
+    index={(player,int(season)):[dict(week=int(r.week),share=float(r.offense_pct)) for r in g.sort_values('week').itertuples()]
+           for (player,season),g in snaps.groupby(['gsis_id','season'])}
+    return {(r['player_id'],r['season'],r['week']):snap_feature(index.get((r['player_id'],r['season']),[]),r['week']) for r in targets}
+
+
 def weighted_quantile(values, weights, q):
     pairs = sorted(zip(values, weights))
     threshold = sum(weights) * q
@@ -75,8 +102,8 @@ def residual_distribution(past, row, method, min_cases):
     p = row['adaptive_ensemble']
     cut = median(x['adaptive_ensemble'] for x in past)
     bucket = [x for x in past if (x['adaptive_ensemble'] >= cut) == (p >= cut)]
-    fallback = method in ('conditional', 'personal', 'role_personal') and len(bucket) < min_cases
-    source = bucket if method in ('conditional', 'personal', 'role_personal') and not fallback else past
+    fallback = method in ('conditional', 'personal', 'role_personal', 'snap_group', 'snap_local') and len(bucket) < min_cases
+    source = bucket if method in ('conditional', 'personal', 'role_personal', 'snap_group', 'snap_local') and not fallback else past
     role_used = False
     if method == 'role_personal' and row.get('role_volatility') is not None:
         known = [x for x in source if x.get('role_volatility') is not None]
@@ -86,10 +113,37 @@ def residual_distribution(past, row, method, min_cases):
             if len(group) >= min_cases:
                 source = group
                 role_used = True
+    snap_used=False
+    local_weights=None
+    current_snap=row.get('snap_context')
+    if method=='snap_group' and current_snap:
+        known=[x for x in source if x.get('snap_context')]
+        if known:
+            risk_cut=median(x['snap_context']['risk'] for x in known)
+            group=[x for x in known if (x['snap_context']['risk']>=risk_cut)==(current_snap['risk']>=risk_cut)]
+            if len(group)>=min_cases:
+                source=group
+                snap_used=True
+    if method=='snap_local' and current_snap:
+        known=[x for x in past if x.get('snap_context')]
+        if len(known)>=120:
+            def features(x):
+                return [x['adaptive_ensemble'],x['snap_context']['mean'],x['snap_context']['risk']]
+            v=features(row)
+            arr=list(map(features,known))
+            scale=[max(floor,quantile([x[i] for x in arr],.75)-quantile([x[i] for x in arr],.25)) for i,floor in enumerate((3,.1,.1))]
+            dist=[sum(((a-b)/c)**2 for a,b,c in zip(x,v,scale))**.5 for x in arr]
+            order=sorted(range(len(known)),key=lambda i:dist[i])[:120]
+            source=[known[i] for i in order]
+            local_weights=[1/(1+dist[i]) for i in order]
+            snap_used=True
     residuals = [x['actual'] - x['adaptive_ensemble'] for x in source]
     personal = [x['actual'] - x['adaptive_ensemble'] for x in past
                 if x['player_id'] == row['player_id'] and x['season'] == row['season']]
-    if method in ('personal', 'role_personal') and len(personal) >= 3:
+    if local_weights is not None:
+        def q(prob):
+            return weighted_quantile(residuals,local_weights,prob)
+    elif method in ('personal', 'role_personal') and len(personal) >= 3:
         # Fixed prior strength; selected before the experiment, not fitted to test outcomes.
         mass = len(personal) / (len(personal) + 12)
         values = residuals + personal
@@ -106,7 +160,7 @@ def residual_distribution(past, row, method, min_cases):
         intervals = {level: (p + q((1-level/100)/2), p + q(1-(1-level/100)/2)) for level in LEVELS}
         center = p + q(.5)
     return dict(intervals=intervals, median=center, calibration_n=len(source), fallback=fallback,
-                personal_n=len(personal), role_used=role_used)
+                personal_n=len(personal), role_used=role_used, snap_used=snap_used)
 
 
 def row_wis(r):
@@ -143,7 +197,7 @@ def paired_bootstrap(rows, seed=20261201, draws=2000):
     return out
 
 
-def future_references(rows, archive, latest_roles, lookback=8, min_cases=60):
+def future_references(rows, archive, latest_roles, lookback=8, min_cases=60, snap_context=None):
     """Unpromoted conditional-on-recorded-game research, no medical assertion."""
     out = {}
     for sid, p in archive['bySleeper'].items():
@@ -155,7 +209,8 @@ def future_references(rows, archive, latest_roles, lookback=8, min_cases=60):
         if len(hist)<min_cases:
             continue
         row = dict(player_id=p['gsisId'], season=archive['season'],
-                   adaptive_ensemble=p['adaptive'], role_volatility=latest_roles.get((p['gsisId'],archive['season'])))
+                   adaptive_ensemble=p['adaptive'], role_volatility=latest_roles.get((p['gsisId'],archive['season'])),
+                   snap_context=(snap_context or {}).get((p['gsisId'],archive['season'],archive['targetWeek'])))
         out[sid] = dict(position=pos, points=p['adaptive'], role_volatility=row['role_volatility'],
                         methods={m: residual_distribution(hist,row,m,min_cases) for m in METHODS},
                         availability='UNVERIFIED', decisionAuthorized=False)
@@ -211,7 +266,7 @@ def summarize(predictions):
                                   'above': average([y > hi for y, lo, hi in triples])}
         wis = average([row_wis(r) for r in rows])
         result.append({'season': season, 'position': pos, 'method': method, 'n': n,
-                       'fallback_n': sum(r['fallback'] for r in rows), 'role_used_n': sum(r['role_used'] for r in rows),
+                       'fallback_n': sum(r['fallback'] for r in rows), 'role_used_n': sum(r['role_used'] for r in rows), 'snap_used_n':sum(r['snap_used'] for r in rows),
                        'personal_used_n': sum(r['personal_n'] >= 3 and method in ('personal', 'role_personal') for r in rows), 'wis': wis, 'levels': levels})
     return result
 
@@ -254,6 +309,8 @@ def main():
     ap.add_argument('--through', type=int, required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--forecast', type=Path)
+    ap.add_argument('--snaps', type=Path, action='append')
+    ap.add_argument('--crosswalk', type=Path)
     a = ap.parse_args()
     if not 1 <= a.through <= 18:
         ap.error('Invalid through week')
@@ -266,6 +323,15 @@ def main():
     roles, latest = role_rows(history)
     for row in rows:
         row['role_volatility'] = roles.get((row['player_id'],row['season'],row['week']))
+    snap_context={}
+    archive=json.loads(a.forecast.read_text()) if a.forecast else None
+    if bool(a.snaps)!=bool(a.crosswalk):
+        raise ValueError('Snap inputs and crosswalk must be supplied together')
+    if a.snaps:
+        targets=rows+([dict(player_id=p['gsisId'],season=archive['season'],week=archive['targetWeek']) for p in archive['bySleeper'].values()] if archive else [])
+        snap_context=snap_features(a.snaps,a.crosswalk,targets)
+        for row in rows:
+            row['snap_context']=snap_context.get((row['player_id'],row['season'],row['week']))
     predictions = replay(rows)
     result = {'status': 'RETROSPECTIVE_RESEARCH_ONLY', 'productionAuthorized': False,
               'basis': 'RECORDED_NFL_GAMES_ADJUSTED_PASS_INT_NOT_FULL_BRR',
@@ -277,11 +343,10 @@ def main():
                               'No availability, matchup or K/DEF candidate validated',
                               'No model promotion or championship probabilities']}
     if a.forecast:
-        archive = json.loads(a.forecast.read_text())
         if archive['season'] != a.season or archive['targetWeek'] != a.through+1 or archive['scoring']['pass_int_points'] != a.pass_int_points:
             raise ValueError('Forecast vintage/scoring mismatch')
         result['forecastVintage'] = archive['referenceVintage']
-        result['future'] = future_references(rows, archive, latest)
+        result['future'] = future_references(rows, archive, latest,snap_context=snap_context)
     a.output.write_text(json.dumps(result, indent=2, allow_nan=False), encoding='utf-8')
 
 
