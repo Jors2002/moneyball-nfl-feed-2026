@@ -20,8 +20,17 @@ def reconcile_catalog(catalog, rosters, verified_players, now, official_hosts=()
         raise ValueError("Duplicate roster IDs")
     ownership={}
     for r in rosters:
-        for raw in r["players"]:
-            sid=str(raw); sid=norm(sid) if norm(sid) in TEAMS else sid
+        # Sleeper reserve/taxi may be repeated in players or supplied separately.
+        if not isinstance(r.get("players"), list): raise ValueError("Missing roster ownership list")
+        ids = set()
+        for field in ("players", "reserve", "taxi"):
+            values = r.get(field)
+            if values is None: continue
+            if not isinstance(values, list): raise ValueError("Invalid roster ownership list")
+            for raw in values:
+                if raw is None or not str(raw): raise ValueError("Invalid ownership ID")
+                sid=str(raw); ids.add(norm(sid) if norm(sid) in TEAMS else sid)
+        for sid in ids:
             if sid in ownership: raise ValueError("Duplicate ownership")
             ownership[sid]=r["roster_id"]
     identities={}
