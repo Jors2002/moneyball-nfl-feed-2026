@@ -42,3 +42,20 @@ def test_catalog_does_not_promote_retired_duplicate_or_conflict_and_has_all_dst(
     assert not any(idx[k]["scout_candidate"] for k in ["old","dup1","dup2","conflict","unknown"])
     assert idx["JAX"]["owner"]==1
     assert sum(r["position"]=="DEF" for r in rows)==32
+
+
+def test_reserve_ownership_not_mistaken_for_available_free_agent():
+    now=datetime(2026,11,30,23,tzinfo=timezone.utc)
+    stamp="2026-11-30T21:00:00Z"
+    catalog={"reserve":{"team":"CAR","position":"WR"}}
+    verified={"reserve":dict(stable_id="stable",status="IR",team="CAR",position="WR",
+        event_at=stamp,published_at=stamp,fetched_at=stamp,content_verified=True,source_url="https://www.nfl.com/roster")}
+    rosters=[{"roster_id":i,"players":[]} for i in range(1,11)]
+    rosters[0]["reserve"]=["reserve"]
+    row=next(r for r in reconcile_catalog(catalog,rosters,verified,now,["www.nfl.com"]) if r["id"]=="reserve")
+    assert row["owner"]==1 and not row["stash_candidate"] and not row["scout_candidate"]
+    rosters[0]["players"]=["reserve"]
+    assert next(r for r in reconcile_catalog(catalog,rosters,verified,now,["www.nfl.com"]) if r["id"]=="reserve")["owner"]==1
+    rosters[1]["players"]=["reserve"]
+    with pytest.raises(ValueError,match="Duplicate ownership"):
+        reconcile_catalog(catalog,rosters,verified,now,["www.nfl.com"])
