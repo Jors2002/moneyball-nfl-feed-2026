@@ -72,3 +72,13 @@ def test_immutable_vintages(tmp_path,monkeypatch):
     a=save_private_snapshot(folder,x); assert save_private_snapshot(folder,x)==a
     y=copy.deepcopy(x); y["matchups"][1][0]["api_points"]=10
     b=save_private_snapshot(folder,y); assert a!=b and a.exists()
+
+
+@pytest.mark.parametrize("settings", [{}, {"rec":0, "fum_lost":0}])
+def test_scoring_unknown_configuration_cannot_validate_zero(settings):
+    r=score_components(settings,{},0)
+    assert r["status"]=="INCOMPLETE" and r["calculated"] is None
+    assert r["missing"]==["ACTIVE_SCORING_SETTINGS"]
+
+def test_observed_zero_with_real_rules_remains_valid():
+    assert score_components({"rec":1},{"rec":0},0)["status"]=="MATCH"
