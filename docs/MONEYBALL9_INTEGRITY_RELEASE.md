@@ -48,3 +48,7 @@ and complete official component mapping, including K/DEF and bonuses.
 Leave main and the installed script unchanged until CI passes and a live
 publication succeeds. Revert the merge commit if production fails; retain
 all historical files and the prior valid private checkpoint.
+
+## Candidate matrix and catalog
+
+The existing exact nine-slot optimizer now supports locked bench IDs. The new waiver matrix compares all explicit cuts, no move and optional two-add combinations on supplied weekly projections. It reports missing-slot coverage separately from point deltas. The catalog adapter requires dated independent NFL identity/status evidence; it adds all 32 DST entries and never infers claimability from ownership. Neither module is wired to the private script or populated with live inputs by this PR.

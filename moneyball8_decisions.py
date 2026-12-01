@@ -128,7 +128,7 @@ def optimize_offense_conditional(players, locked_slots=None, locked_bench_ids=()
             "interpretation": "Conditional seven-slot offensive scenario; K/DEF unscored and full-lineup legality unverified. Availability, health and schedule require separate verification."}
 
 
-def evaluate_transaction(roster_ids, add_ids, drop_ids, players_by_week, horizons, capacity=14, locked_by_week=None):
+def evaluate_transaction(roster_ids, add_ids, drop_ids, players_by_week, horizons, capacity=14, locked_by_week=None, locked_bench_by_week=None):
     """Compare complete lineups before/after an explicit add/drop across weeks.
 
     ``players_by_week`` maps int weeks to candidate lists using optimize schema.
@@ -152,8 +152,10 @@ def evaluate_transaction(roster_ids, add_ids, drop_ids, players_by_week, horizon
         if len(lookup) != len(rows):
             raise ValueError("Duplicate player in weekly pool")
         missing_ids = sorted((set(roster) | set(after)) - set(lookup))
-        before = optimize_lineup([lookup[sid] for sid in roster if sid in lookup], (locked_by_week or {}).get(week))
-        post = optimize_lineup([lookup[sid] for sid in after if sid in lookup], (locked_by_week or {}).get(week))
+        locks = (locked_by_week or {}).get(week)
+        bench_locks = (locked_bench_by_week or {}).get(week, ())
+        before = optimize_lineup([lookup[sid] for sid in roster if sid in lookup], locks, bench_locks)
+        post = optimize_lineup([lookup[sid] for sid in after if sid in lookup], locks, bench_locks)
         valid = not missing_ids and before["status"] == post["status"] == "OK"
         results[week] = {"status": "OK" if valid else "INSUFFICIENT_DATA", "before": before, "after": post,
                          "missing_ids": missing_ids,
