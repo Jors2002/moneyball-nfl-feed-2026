@@ -212,8 +212,38 @@ def summarize(predictions):
         wis = average([row_wis(r) for r in rows])
         result.append({'season': season, 'position': pos, 'method': method, 'n': n,
                        'fallback_n': sum(r['fallback'] for r in rows), 'role_used_n': sum(r['role_used'] for r in rows),
-                       'personal_used_n': sum(r['personal_n'] >= 3 for r in rows), 'wis': wis, 'levels': levels})
+                       'personal_used_n': sum(r['personal_n'] >= 3 and method in ('personal', 'role_personal') for r in rows), 'wis': wis, 'levels': levels})
     return result
+
+
+SHADOW_METHOD = {'QB': 'symmetric', 'RB': 'conditional', 'WR': 'conditional', 'TE': 'conditional'}
+
+
+def shadow_precision(rows, archive, shadow_sha):
+    """Display-only candidate. No change to central estimates or authorization."""
+    out = {}
+    if archive.get('status') != 'ARCHIVED_PREGAME_SHADOW' or archive.get('productionAuthorized') is not False:
+        raise ValueError('Not an eligible pregame archive')
+    for sid,p in archive['bySleeper'].items():
+        pos=p['position']
+        if pos not in SHADOW_METHOD:
+            continue
+        pool=[r for r in rows if r['position']==pos and
+              (r['season'],r['week']) < (archive['season'],archive['targetWeek'])]
+        keys=sorted({(r['season'],r['week']) for r in pool})[-8:]
+        hist=[r for r in pool if (r['season'],r['week']) in keys]
+        if len(hist)<60:
+            continue
+        row=dict(player_id=p['gsisId'],season=archive['season'],adaptive_ensemble=p['adaptive'])
+        m=SHADOW_METHOD[pos]
+        result=residual_distribution(hist,row,m,60)
+        out[sid]=dict(position=pos,points=p['adaptive'],method=m,
+                      interval50=list(result['intervals'][50]),interval80=list(result['intervals'][80]),
+                      calibrationN=result['calibration_n'],decisionAuthorized=False)
+    return dict(schemaVersion=1,status='EXPERIMENTAL_DISPLAY_ONLY',decisionAuthorized=False,
+                referenceVintage=archive['referenceVintage'],shadowSha256=shadow_sha,
+                targetWeek=archive['targetWeek'],generatedAt=archive['generatedAt'],
+                basis='RECORDED_GAME_CONDITIONAL_NOT_FULL_BRR',bySleeper=out)
 
 
 def main():

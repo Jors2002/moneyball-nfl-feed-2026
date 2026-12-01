@@ -68,6 +68,26 @@ class PrecisionTests(unittest.TestCase):
         rows = replay(fixture(),4)
         self.assertEqual(paired_bootstrap(rows,draws=20),paired_bootstrap(rows,draws=20))
 
+    def test_shadow_display_matches_reference_and_is_optional(self):
+        from moneyball_precision_lab import shadow_precision
+        from moneyball8_learning_view import attach_precision
+        rows=[dict(season=2025,week=1+i//20,player_id=str(i%20),position='WR',
+                   actual=10+i%4,adaptive_ensemble=10.0) for i in range(160)]
+        shadow=dict(status='ARCHIVED_PREGAME_SHADOW',productionAuthorized=False,season=2025,targetWeek=9,
+                    referenceVintage='v',generatedAt='2025-01-01T00:00:00+00:00',
+                    bySleeper={'1':dict(position='WR',gsisId='1',adaptive=10.0)})
+        p=shadow_precision(rows,shadow,'hash')
+        row=dict(position='WR',state='CONDITIONAL_REFERENCE_ONLY',adaptiveReference=10.0)
+        view=dict(bySleeper={'1':row})
+        self.assertEqual(attach_precision(view,shadow,{'precisionResearch':p},'wrong'),0)
+        self.assertNotIn('precisionResearch',row)
+        self.assertEqual(attach_precision(view,shadow,{'precisionResearch':p},'hash'),1)
+        self.assertFalse(row['precisionResearch']['decisionAuthorized'])
+        self.assertEqual(row['adaptiveReference'],10.0)
+        row.pop('precisionResearch')
+        row['state']='EXCLUDED_BYE'
+        self.assertEqual(attach_precision(view,shadow,{'precisionResearch':p},'hash'),0)
+
     def test_interval_score(self):
         self.assertAlmostEqual(interval_score(10, 8, 12, 80), 4)
         self.assertAlmostEqual(interval_score(14, 8, 12, 80), 24)
