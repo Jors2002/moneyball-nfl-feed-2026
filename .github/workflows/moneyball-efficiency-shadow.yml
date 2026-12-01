@@ -1,0 +1,65 @@
+name: Moneyball efficiency shadow benchmark
+on:
+  pull_request:
+    paths:
+      - 'moneyball8_efficiency.py'
+      - 'moneyball8_learning.py'
+      - 'tests/test_moneyball8_learning.py'
+      - 'tests/test_moneyball8_efficiency.py'
+      - '.github/workflows/moneyball-efficiency-shadow.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_moneyball8_efficiency.py tests/test_moneyball8_learning.py
+      - name: Fetch historical public NFL stats and evaluate paired cohort
+        run: |
+          python - <<'PY'
+          import gzip, json
+          from pathlib import Path
+          from moneyball8_cache import fetch
+          from moneyball8_pipeline import validate_prediction
+          from moneyball8_forecast import load_history
+          from moneyball8_efficiency import retrospective_report
+          with gzip.open('data/_MONEYBALL8_FORECAST_2026.json.gz','rt') as f:
+              forecast=json.load(f)
+          season,through=forecast['season'],forecast['asOfWeek']
+          validate_prediction(forecast,season,through)
+          paths=[]
+          provenance=[]
+          for year in range(2023,season+1):
+              path=Path('.cache/moneyball8')/f'stats_player_week_{year}.csv'
+              provenance.append(fetch(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv',path,immutable=year<season))
+              paths.append(path)
+          result=retrospective_report(load_history(paths),season,through,forecast['scoring']['pass_int_points'])
+          result['dataProvenance']=provenance
+          result['referenceVintage']=forecast['predictionVintage']
+          Path('shadow-report.json').write_text(json.dumps(result,allow_nan=False,indent=2)+'\n')
+          print(json.dumps(result['periods'],allow_nan=False))
+          PY
+      - name: Run adaptive chronological replay and next-week forecast
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from moneyball8_cache import fetch
+          fetch('https://raw.githubusercontent.com/dynastyprocess/data/master/files/db_playerids.csv',Path('.cache/moneyball8/db_playerids.csv'))
+          fetch('https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv',Path('.cache/moneyball8/role_games.csv'))
+          PY
+          python moneyball8_learning.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --incumbent data/_MONEYBALL8_FORECAST_2026.json.gz --crosswalk .cache/moneyball8/db_playerids.csv --schedule .cache/moneyball8/role_games.csv --output shadow-learning
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moneyball-efficiency-shadow
+          path: |
+            shadow-report.json
+            shadow-learning/
+          if-no-files-found: error
