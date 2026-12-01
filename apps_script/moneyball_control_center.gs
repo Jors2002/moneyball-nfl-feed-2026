@@ -4,7 +4,7 @@
  * Define moneyballControlConfig_ in a private project file (never GitHub).
  * No Sleeper writes, triggers, API keys, or private data published.
  */
-const MBCC_VERSION = '1.0.0';
+const MBCC_VERSION = '1.1.0';
 const MBCC_BASE = 'https://raw.githubusercontent.com/Jors2002/moneyball-nfl-feed-2026/main/data/';
 const MBCC_SLOTS = ['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX','K','DEF'];
 
@@ -113,6 +113,7 @@ function mbccHtml_(a) {
     '<div class="grid">'+cards+'</div><div class="alert"><b>'+esc(a.gate)+'</b><p>Radar: '+date(a.observedAt)+' MTY · Modelo: '+date(a.generatedAt)+' MTY. No hay autorización de alineación. Lesiones e inactivos requieren revisión independiente. Scoring estadístico no equivale al scoring BRR completo.</p></div>'+
     '<section><h2>Roster y alineación actual</h2><div class="scroll"><table><thead><tr><th>Slot</th><th>Jugador</th><th>Base</th><th>Adaptativo</th><th>Intervalo 80%</th><th>S'+esc(a.previousWeek)+' real</th><th>Control</th></tr></thead><tbody>'+tr+'</tbody></table></div></section>'+
     '<section><h2>Comparador de sensibilidad RB / WR</h2><p>Contrasta referencias disponibles. No es optimización legal ni pronóstico médico.</p><div class="compare"><select id="p1">'+options+'</select><select id="p2">'+options+'</select><label>Reducción A <input id="risk" type="range" min="0" max="50" value="0"> <span id="pct">0%</span></label></div><p id="delta" aria-live="polite"></p></section>'+
+    mbccOptimizerHtml_(a)+
     '<section><h2>Integridad y aprendizaje</h2><p>'+esc(a.scoringKeys)+' reglas de scoring · Recibo '+esc(a.receiptStatus)+' · '+esc(a.decisions)+' decisiones registradas en radar.</p><p><a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/latest_report.json">Informe histórico y prospectivo del motor</a> · <a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/decision_view.json">Vista de referencia validada</a></p><p>Comité IA: no conectado. K/DEF y disponibilidad: no modelados aquí.</p></section>'+
     '<footer>Solo lectura · Sin movimientos en Sleeper · Vintage '+esc(a.sourceVintage)+'</footer></main><script>'+
     'const A=document.getElementById("p1"),B=document.getElementById("p2"),R=document.getElementById("risk");if(B.options.length>1)B.selectedIndex=1;function calc(){document.getElementById("pct").textContent=R.value+"%";const out=document.getElementById("delta");if(!A.value||!B.value){out.textContent="Sin dos referencias utilizables.";return}const x=Number(A.value)*(1-Number(R.value)/100),y=Number(B.value);out.textContent="A: "+x.toFixed(2)+" · B: "+y.toFixed(2)+" · Diferencia A−B: "+(x-y).toFixed(2)+" puntos";}for(const el of [A,B,R])el.addEventListener("input",calc);calc();document.getElementById("reload").addEventListener("click",()=>location.reload());</script></body></html>';
@@ -120,4 +121,89 @@ function mbccHtml_(a) {
 function doGet() {
   try {return HtmlService.createHtmlOutput(mbccHtml_(mbccLoad_())).setTitle('Moneyball Omega | Control Center').addMetaTag('viewport','width=device-width, initial-scale=1');}
   catch(e){return HtmlService.createHtmlOutput('<h1>Moneyball · Control de seguridad</h1><p>'+mbccEsc_(e.message)+'</p><p>No se muestran datos ni se autoriza ninguna decisión. Verifica cuenta y fuentes.</p>').setTitle('Moneyball | Revisión requerida');}
+}
+
+/** Conditional offensive optimizer. K and DEF stay fixed; never authorize a lineup. */
+function mbccOptimizer_(a, risk, excluded) {
+  risk=risk||{};excluded=excluded||[];
+  const out={status:'CONDICIONADO',authorization:false,count:0,missing:[],excluded:[],fixed:[],current:null,central:null,robust:null,top:[],reason:''};
+  const num=x=>typeof x==='number'&&Number.isFinite(x);
+  if(a.gate!=='REFERENCIAS_CONDICIONALES'){out.status='BLOQUEADO';out.reason='Fuentes desactualizadas o ventana pregame cerrada.';return out;}
+  const slots=['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX'];
+  const allowed=[['QB'],['RB'],['RB'],['WR'],['WR'],['TE'],['RB','WR']];
+  if(!Array.isArray(a.rows)||a.rows.length>15||new Set(a.rows.map(p=>p.id)).size!==a.rows.length){out.status='BLOQUEADO';out.reason='Roster incompatible.';return out;}
+  const ids=new Set(a.rows.map(p=>p.id));
+  if(Object.keys(risk||{}).some(id=>!ids.has(id)||!num(risk[id])||risk[id]<0||risk[id]>100)||
+     (excluded||[]).some(id=>!ids.has(id))){out.status='BLOQUEADO';out.reason='Escenario inválido.';return out;}
+  const omit=new Set(excluded||[]);
+  const pool=[];
+  for(const p of a.rows){
+    if(p.state==='EXCLUDED_BYE'||p.slot==='IR'||p.state==='IR'){out.excluded.push({name:p.name,reason:p.state==='EXCLUDED_BYE'?'BYE':'IR'});continue;}
+    if(omit.has(p.id)){out.excluded.push({name:p.name,reason:'Exclusión hipotética manual'});continue;}
+    if(['K','DEF'].includes(p.position)){continue;}
+    if(!['QB','RB','WR','TE'].includes(p.position)||p.state!=='CONDITIONAL_REFERENCE_ONLY'||!num(p.base)||!num(p.adaptive)){
+      out.missing.push(p.name);continue;
+    }
+    pool.push(p);
+  }
+  for(const slot of ['K','DEF']){
+    const p=a.rows.find(x=>x.slot===slot);
+    if(!p||p.position!==slot||p.state==='EXCLUDED_BYE'||p.state==='IR'||omit.has(p.id)){out.missing.push(slot+' fijo no verificable');continue;}
+    out.fixed.push({slot:slot,name:p.name});
+  }
+  const current=slots.map(s=>a.rows.find(p=>p.slot===s));
+  const unique=new Map();
+  function score(list){
+    return {base:list.reduce((s,p)=>s+p.base,0),adaptive:list.reduce((s,p)=>s+p.adaptive,0),
+      stress:list.reduce((s,p)=>s+p.adaptive-Math.abs(p.adaptive)*(risk[p.id]||0)/100,0)};
+  }
+  function visit(i,list,used){
+    if(i===slots.length){
+      const key=list.map(p=>p.id).sort().join('|');
+      const matches=list.reduce((n,p,j)=>n+(p.slot===slots[j]?1:0),0);
+      const previous=unique.get(key);
+      if(!previous||matches>previous.matches)unique.set(key,{key:key,matches:matches,
+        assignment:list.map((p,j)=>({slot:slots[j],id:p.id,name:p.name})),totals:score(list)});
+      return;
+    }
+    for(const p of pool)if(!used.has(p.id)&&allowed[i].includes(p.position)){
+      used.add(p.id);list.push(p);visit(i+1,list,used);list.pop();used.delete(p.id);
+    }
+  }
+  visit(0,[],new Set());
+  const rows=Array.from(unique.values());
+  out.count=rows.length;
+  if(!rows.length){out.status='SIN_COMBINACION';out.reason='No hay siete titulares ofensivos con referencias utilizables.';return out;}
+  const keys=['base','adaptive','stress'];
+  const best=Object.fromEntries(keys.map(k=>[k,Math.max(...rows.map(r=>r.totals[k]))]));
+  for(const x of rows){
+    x.regret=Math.max(...keys.map(k=>best[k]-x.totals[k]));
+    x.floor=Math.min(...keys.map(k=>x.totals[k]));
+  }
+  const rank=(x,y)=>y.totals.adaptive-x.totals.adaptive||x.key.localeCompare(y.key);
+  rows.sort(rank);
+  out.central=rows[0];
+  out.robust=rows.slice().sort((x,y)=>x.regret-y.regret||rank(x,y))[0];
+  out.top=rows.slice(0,5);
+  if(current.every((p,i)=>p&&pool.some(q=>q.id===p.id)&&allowed[i].includes(p.position))&&new Set(current.map(p=>p.id)).size===7){
+    out.current=score(current);
+    out.centralDelta=out.central.totals.adaptive-out.current.adaptive;
+    out.robustDelta=out.robust.totals.adaptive-out.current.adaptive;
+  }
+  out.status=out.missing.length||out.fixed.length!==2?'COBERTURA_INCOMPLETA':'OPTIMO_OFENSIVO_CONDICIONAL';
+  out.reason='Solo siete ofensivos; K/DEF fijos sin puntos. No certifica salud, scoring BRR completo, late swap, rival ni probabilidad de victoria. Estrés manual no calibrado.';
+  return out;
+}
+function mbccOptimizerHtml_(a){
+  const esc=mbccEsc_;
+  const rows=a.rows.map(p=>({id:p.id,name:p.name,position:p.position,slot:p.slot,state:p.state,base:p.base,adaptive:p.adaptive}));
+  const payload=JSON.stringify({week:a.week,gate:a.gate,observedAt:a.observedAt,generatedAt:a.generatedAt,rows:rows,sourceVintage:a.sourceVintage}).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+  const controls=rows.filter(p=>['QB','RB','WR','TE'].includes(p.position)&&mbccNumber_(p.adaptive)).map(p=>'<tr><td>'+esc(p.name)+'</td><td><input aria-label="Reducción '+esc(p.name)+'" data-risk="'+esc(p.id)+'" type="number" min="0" max="100" step="5" value="0"> %</td><td><input type="checkbox" data-omit="'+esc(p.id)+'" aria-label="Excluir '+esc(p.name)+'"></td></tr>').join('');
+  return '<section id="optimizer"><h2>Lineup Optimizer · Fase 2</h2><p>Enumera combinaciones ofensivas de siete posiciones. K y DEF se muestran fijos, no se comparan ni se cuentan como cero. Ajusta riesgos hipotéticos; no ejecuta cambios.</p><details><summary>Escenarios de reducción y exclusión hipotética</summary><div class="scroll"><table><thead><tr><th>Jugador</th><th>Reducción de producción</th><th>Excluir</th></tr></thead><tbody>'+controls+'</tbody></table></div></details><p><button id="mbccRun">Calcular escenarios</button> <button id="mbccReset">Restablecer</button></p><div id="mbccResult" aria-live="polite"></div><h2 style="margin-top:22px">Comité IA · paquete de auditoría manual</h2><p>Genera evidencia sin revelar nuestra recomendación, récord, identidad de liga ni ID de Drive. Los nombres de los candidatos pueden revelar nuestro roster; decide tú si deseas compartirlos. No se envía nada a Claude ni a otro proveedor.</p><button id="mbccPacket">Preparar paquete</button><textarea id="mbccPacketText" readonly rows="9" style="display:block;width:100%;margin-top:10px;background:#0b1220;color:#e5edf7;border:1px solid #3a526f;border-radius:7px;padding:10px" placeholder="Paquete privado listo para copiar manualmente"></textarea></section>'+
+    '<script type="application/json" id="mbccData">'+payload+'</script><script>(function(){const A=JSON.parse(document.getElementById("mbccData").textContent);const solve='+mbccOptimizer_.toString()+';'+
+    'const riskInputs=Array.from(document.querySelectorAll("[data-risk]")),omitInputs=Array.from(document.querySelectorAll("[data-omit]"));const root=document.getElementById("mbccResult");function el(tag,t){const x=document.createElement(tag);x.textContent=t;return x;}function points(x){return typeof x==="number"?x.toFixed(2):"N/D";}function totals(x){return x?"Base "+points(x.base)+" | Adaptativo "+points(x.adaptive)+" | Estrés "+points(x.stress):"N/D";}function render(){const risk=Object.fromEntries(riskInputs.map(x=>[x.dataset.risk,x.value.trim()===""?NaN:Number(x.value)])),omit=omitInputs.filter(x=>x.checked).map(x=>x.dataset.omit);const R=solve(A,risk,omit);root.replaceChildren();root.append(el("h3",R.status+" · "+R.count+" combinaciones ofensivas"),el("p",R.reason));if(R.missing.length)root.append(el("p","Sin referencia: "+R.missing.join(", ")));if(R.excluded.length)root.append(el("p","Excluidos: "+R.excluded.map(x=>x.name+" ("+x.reason+")").join(", ")));if(R.fixed.length)root.append(el("p","Fijos sin estimar: "+R.fixed.map(x=>x.name).join(", ")));if(!R.central)return;root.append(el("p","Alineación actual: "+totals(R.current)));for(const [label,v] of [["Mayor referencia adaptativa",R.central],["Menor arrepentimiento máximo",R.robust]]){root.append(el("h3",label),el("p",v.assignment.map(x=>x.slot+": "+x.name).join(" · ")),el("p",totals(v.totals)+" | Regret máximo "+points(v.regret)));}root.append(el("p","Diferencia adaptativa vs actual: "+points(R.centralDelta)+" puntos."));const table=document.createElement("table"),head=document.createElement("tr");for(const t of ["Top 5 ofensivas","Base","Adaptativo","Estrés","Regret"])head.append(el("th",t));table.append(head);for(const v of R.top){const tr=document.createElement("tr");for(const t of [v.assignment.map(x=>x.name).join(", "),points(v.totals.base),points(v.totals.adaptive),points(v.totals.stress),points(v.regret)])tr.append(el("td",t));table.append(tr);}const wrap=document.createElement("div");wrap.className="scroll";wrap.append(table);root.append(wrap);}document.getElementById("mbccRun").onclick=render;document.getElementById("mbccReset").onclick=()=>{riskInputs.forEach(x=>x.value=0);omitInputs.forEach(x=>x.checked=false);render();};document.getElementById("mbccPacket").onclick=()=>{const rows=A.rows.filter(p=>["QB","RB","WR","TE"].includes(p.position)).map(p=>({name:p.name,position:p.position,state:p.state,base:p.base,adaptive:p.adaptive})).sort((a,b)=>a.name.localeCompare(b.name));document.getElementById("mbccPacketText").value="AUDITORIA INDEPENDIENTE MONEYBALL. Semana "+A.week+". Fuentes: "+A.generatedAt+"; estado "+A.gate+". Investiga noticias oficiales, lesiones, rol, utilización, eficiencia, matchup y calendario. Analiza todos los candidatos, explica contraargumentos y evidencia fechada. 7 slots ofensivos QB/2RB/2WR/TE/FLEX RB-WR. No asumas disponibilidad ni scoring BRR completo; K/DEF fuera. No inventes probabilidades. Devuelve tesis, alternativas, gatillos y plazos. No se proporcionan titulares actuales ni recomendación del GM. Datos de referencia: "+JSON.stringify(rows,null,2);};render();})();</script>';
+}
+function probarOptimizadorControlCenter(){
+  const a=mbccLoad_(), r=mbccOptimizer_(a,{},[]);
+  console.log('MBCC OPTIMIZER | S'+a.week+' | '+r.status+' | '+r.count+' combinaciones ofensivas | K/DEF fijos sin estimar | sin movimientos');
 }
