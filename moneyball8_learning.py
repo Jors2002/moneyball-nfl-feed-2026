@@ -29,6 +29,35 @@ POLICY = {"lookback_weeks": 8, "minimum_prior_weeks": 4, "temperature_points": 2
 ADAPTIVE = "adaptive_ensemble"
 
 
+TARGET85 = {"goal": 0.85, "operator": "strictly_greater", "primary_tolerance": 5,
+            "sensitivity_tolerances": [3, 7], "basis": "absolute_point_error",
+            "status": "PROPOSED_FIXED_PROTOCOL"}
+
+def point_accuracy(actual, predicted):
+    """Matched numeric outcomes; never substitute absent observations with zero."""
+    a, p = np.asarray(actual, dtype=float), np.asarray(predicted, dtype=float)
+    if a.ndim != 1 or p.ndim != 1 or a.shape != p.shape:
+        raise ValueError("Accuracy requires matched vectors")
+    if not np.isfinite(a).all() or not np.isfinite(p).all():
+        raise ValueError("Nonfinite accuracy input")
+    errors = np.abs(a - p)
+    hits = {str(t): int((errors <= t).sum()) for t in (3, 5, 7)}
+    return {"n": len(a), "hits": hits,
+            "rates": {k: v / len(a) if len(a) else None for k, v in hits.items()},
+            "goal_met_on_sample": bool(hits["5"] / len(a) > TARGET85["goal"]) if len(a) else None}
+
+def accuracy_summary(rows):
+    models = (*MODELS, ADAPTIVE)
+    return {m: point_accuracy(rows.actual, rows[m]) for m in models}
+
+def target85_summary(rows):
+    by = {pos: accuracy_summary(g) for pos, g in rows.groupby("position")}
+    return {"byPosition": by, "micro": accuracy_summary(rows),
+            "macroAdaptiveAt5": (sum(v[ADAPTIVE]["rates"]["5"] for v in by.values()) / len(by)
+                                 if by else None),
+            "positionsCovered": sorted(by),
+            "basis": "NFLVERSE_PPR_ADJUSTED_PASS_INT_NOT_FULL_BRR"}
+
 def _weeks(df):
     return sorted(set(zip(df.season, df.week)))
 
@@ -127,6 +156,7 @@ def summarize(rows):
     result["interval_n"] = len(r)
     result["interval80_coverage"] = float((abs(r.actual - r[ADAPTIVE]) <= r.radius80).mean()) if len(r) else None
     result["interval80_mean_width"] = float((2 * r.radius80).mean()) if len(r) else None
+    result["pointAccuracy"] = accuracy_summary(rows)
     result["paired_vs_opportunity"] = paired_week_bootstrap(rows, "opportunity_ridge")
     result["paired_vs_position"] = paired_week_bootstrap(rows, "position_ridge")
     return result
@@ -235,7 +265,9 @@ def grade_archives(folder, history, season, through, scoring):
             actual.append(float(y)); inc.append(p["incumbent"]); adaptive.append(p["adaptive"])
         reports.append({"archive": path.stem, "week": obj["targetWeek"], "eligible": len(obj["bySleeper"]),
                         "matched": len(actual), "incumbent": metrics(actual, inc),
-                        "adaptive": metrics(actual, adaptive), "basis": "RECORDED_NFL_GAMES_ONLY"})
+                        "adaptive": metrics(actual, adaptive),
+                        "pointAccuracy": {"incumbent": point_accuracy(actual, inc), "adaptive": point_accuracy(actual, adaptive)},
+                        "basis": "RECORDED_NFL_GAMES_ONLY"})
     return reports
 
 
@@ -341,6 +373,14 @@ def run(history, incumbent, crosswalk, schedule, output):
               "retrospective": periods,
               "prospective": grade_archives(archive_dir, history, season, through, score_id),
               "asIssuedFeedback": feedback_coverage,
+              "target85": {"policy": TARGET85,
+                           "retrospective": {str(year): target85_summary(replayed[replayed.season == year])
+                                             for year in (season - 2, season - 1, season)},
+                           "prospectiveLatestMatched": target85_summary(feedback) if not feedback.empty else None,
+                           "prospectiveCoverage": feedback_coverage,
+                           "limitations": ["Recorded-game cohort only; missing outcomes are not scored as hits.",
+                                           "No full BRR scoring or six-position aggregate.",
+                                           "Observed sample exceeding goal is not proof of future accuracy."]},
               "feedbackPolicy": "LATEST_PREGAME_VINTAGE_PER_WEEK_REPLACES_RETROSPECTIVE_POSITION_WEEK",
               "coverage": {"matched": len(players), "incumbent": len(incumbent["bySleeper"])},
               "limitations": ["Revised historical inputs; not point-in-time historical proof.",
