@@ -1,5 +1,5 @@
 import unittest
-from moneyball_precision_lab import LEVELS, bounds, interval_score, replay, summarize
+from moneyball_precision_lab import LEVELS, METHODS, bounds, interval_score, replay, summarize, observed_role, residual_distribution, paired_bootstrap
 
 
 def fixture():
@@ -34,7 +34,7 @@ class PrecisionTests(unittest.TestCase):
         self.assertTrue(any(r['fallback'] for r in rows))
         s = summarize(rows)
         self.assertEqual(len({r['n'] for r in s}), 1)
-        self.assertEqual(len(s), 3)
+        self.assertEqual(len(s), len(METHODS))
 
     def test_leak_and_duplicate(self):
         rows = fixture()
@@ -49,6 +49,24 @@ class PrecisionTests(unittest.TestCase):
         rows[0]['actual'] = None
         with self.assertRaises(ValueError):
             replay(rows, 4)
+
+    def test_role_is_observed_not_missing_as_zero(self):
+        self.assertIsNone(observed_role('RB', [{'carries': 1}]*4))
+        self.assertEqual(observed_role('WR', [{'targets': 10}]*4), 0)
+        self.assertGreater(observed_role('WR', [{'targets': 2}, {'targets': 10}, {'targets': 2}]), 0)
+
+    def test_personal_history_changes_distribution(self):
+        past = [dict(season=2025, week=1+i//4, player_id=str(i%4),
+                     adaptive_ensemble=10, actual=10+(8 if i%4==0 else -2),
+                     role_volatility=0.1) for i in range(40)]
+        row = dict(season=2025, player_id='0', adaptive_ensemble=10, role_volatility=0.1)
+        r = residual_distribution(past,row,'personal',4)
+        self.assertEqual(r['personal_n'],10)
+        self.assertNotEqual(r['intervals'][50],residual_distribution(past,dict(row,player_id='1'),'personal',4)['intervals'][50])
+
+    def test_paired_bootstrap_reproducible(self):
+        rows = replay(fixture(),4)
+        self.assertEqual(paired_bootstrap(rows,draws=20),paired_bootstrap(rows,draws=20))
 
     def test_interval_score(self):
         self.assertAlmostEqual(interval_score(10, 8, 12, 80), 4)

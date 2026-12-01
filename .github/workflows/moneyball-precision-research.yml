@@ -32,13 +32,16 @@ jobs:
           PY
       - name: Run retrospective calibration
         run: |
-          python moneyball_precision_lab.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --pass-int-points -1 --season 2026 --through 12 --output precision-report.json
+          python moneyball_precision_lab.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --pass-int-points -1 --season 2026 --through 12 --forecast data/learning/latest_forecast.json --output precision-report.json
           python - <<'PY'
           import json
           r=json.load(open('precision-report.json'))
           for x in r['summary']:
               if x['season']>=2024:
                   print('PRECISION_RESULT',json.dumps(x,separators=(',',':')))
+          for x in r['paired']:
+              if x['season']>=2024:
+                  print('PRECISION_PAIRED',json.dumps(x,separators=(',',':')))
           PY
       - uses: actions/upload-artifact@v4
         with:

@@ -2,12 +2,13 @@
 import argparse
 import json
 import math
+import random
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
 LEVELS = (40, 50, 60, 65, 70, 75, 80, 85, 90, 95)
-METHODS = ('symmetric', 'signed', 'conditional')
+METHODS = ('symmetric', 'signed', 'conditional', 'personal', 'role_personal')
 POSITIONS = ('QB', 'RB', 'WR', 'TE', 'K', 'DEF')
 
 
@@ -32,6 +33,135 @@ def interval_score(y, lo, hi, level):
     return hi - lo + 2 / (1 - level / 100) * max(lo - y, y - hi, 0)
 
 
+def observed_role(position, prior):
+    """Lagged box-score opportunity proxy, not verified snap/route or medical status."""
+    fields = {'QB': ('attempts', 'carries'), 'RB': ('carries', 'targets'),
+              'WR': ('targets',), 'TE': ('targets',)}.get(position)
+    if not fields or len(prior) < 3:
+        return None
+    values = []
+    for r in prior[-4:]:
+        v = [r.get(f) for f in fields]
+        if any(not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0 for x in v):
+            return None
+        values.append(sum(v))
+    return (max(values) - min(values)) / (1 + sum(values) / len(values))
+
+
+def role_rows(history):
+    """Build pregame role features and next-row contexts from prior observed games."""
+    roles, latest = {}, {}
+    for (player, season), g in history.groupby(['player_id', 'season'], sort=False):
+        prior = []
+        for r in g.sort_values('week').to_dict('records'):
+            roles[(player, season, r['week'])] = observed_role(r['position'], prior)
+            prior.append(r)
+        latest[(player, season)] = observed_role(prior[-1]['position'], prior)
+    return roles, latest
+
+
+def weighted_quantile(values, weights, q):
+    pairs = sorted(zip(values, weights))
+    threshold = sum(weights) * q
+    acc = 0.0
+    for v, w in pairs:
+        acc += w
+        if acc >= threshold:
+            return v
+    return pairs[-1][0]
+
+
+def residual_distribution(past, row, method, min_cases):
+    p = row['adaptive_ensemble']
+    cut = median(x['adaptive_ensemble'] for x in past)
+    bucket = [x for x in past if (x['adaptive_ensemble'] >= cut) == (p >= cut)]
+    fallback = method in ('conditional', 'personal', 'role_personal') and len(bucket) < min_cases
+    source = bucket if method in ('conditional', 'personal', 'role_personal') and not fallback else past
+    role_used = False
+    if method == 'role_personal' and row.get('role_volatility') is not None:
+        known = [x for x in source if x.get('role_volatility') is not None]
+        if known:
+            role_cut = median(x['role_volatility'] for x in known)
+            group = [x for x in known if (x['role_volatility'] >= role_cut) == (row['role_volatility'] >= role_cut)]
+            if len(group) >= min_cases:
+                source = group
+                role_used = True
+    residuals = [x['actual'] - x['adaptive_ensemble'] for x in source]
+    personal = [x['actual'] - x['adaptive_ensemble'] for x in past
+                if x['player_id'] == row['player_id'] and x['season'] == row['season']]
+    if method in ('personal', 'role_personal') and len(personal) >= 3:
+        # Fixed prior strength; selected before the experiment, not fitted to test outcomes.
+        mass = len(personal) / (len(personal) + 12)
+        values = residuals + personal
+        weights = [(1 - mass) / len(residuals)] * len(residuals) + [mass / len(personal)] * len(personal)
+        def q(prob):
+            return weighted_quantile(values, weights, prob)
+    else:
+        def q(prob):
+            return quantile(residuals, prob)
+    if method == 'symmetric':
+        intervals = {level: bounds(p, residuals, level, method) for level in LEVELS}
+        center = p
+    else:
+        intervals = {level: (p + q((1-level/100)/2), p + q(1-(1-level/100)/2)) for level in LEVELS}
+        center = p + q(.5)
+    return dict(intervals=intervals, median=center, calibration_n=len(source), fallback=fallback,
+                personal_n=len(personal), role_used=role_used)
+
+
+def row_wis(r):
+    return (0.5 * abs(r['actual'] - r['median']) + sum(
+        (1 - level / 100) / 2 * interval_score(r['actual'], *r['intervals'][level], level)
+        for level in LEVELS)) / (len(LEVELS) + 0.5)
+
+
+def paired_bootstrap(rows, seed=20261201, draws=2000):
+    by = {(r['season'], r['week'], r['player_id'], r['method']): r for r in rows}
+    groups = defaultdict(list)
+    for r in rows:
+        if r['method'] == 'symmetric':
+            continue
+        base = by[(r['season'], r['week'], r['player_id'], 'symmetric')]
+        groups[(r['season'], r['position'], r['method'])].append((r['week'], row_wis(r)-row_wis(base)))
+    out = []
+    for (season, pos, method), pairs in sorted(groups.items()):
+        weeks = defaultdict(list)
+        for w, d in pairs:
+            weeks[w].append(d)
+        keys = sorted(weeks)
+        rng = random.Random(seed)
+        sums = [sum(weeks[k]) for k in keys]
+        ns = [len(weeks[k]) for k in keys]
+        boot = []
+        for _ in range(draws):
+            ii = rng.choices(range(len(keys)), k=len(keys))
+            boot.append(sum(sums[i] for i in ii)/sum(ns[i] for i in ii))
+        out.append(dict(season=season, position=pos, method=method, n=len(pairs), weeks=len(keys),
+                        delta_wis=sum(d for _, d in pairs)/len(pairs), lo=quantile(boot,.025),
+                        hi=quantile(boot,.975), seed=seed, draws=draws,
+                        label='DESCRIPTIVE_WEEK_CLUSTER_NOT_INDEPENDENT_HOLDOUT'))
+    return out
+
+
+def future_references(rows, archive, latest_roles, lookback=8, min_cases=60):
+    """Unpromoted conditional-on-recorded-game research, no medical assertion."""
+    out = {}
+    for sid, p in archive['bySleeper'].items():
+        pos = p['position']
+        pool = [r for r in rows if r['position'] == pos and
+                (r['season'], r['week']) < (archive['season'], archive['targetWeek'])]
+        keys = sorted({(r['season'],r['week']) for r in pool})[-lookback:]
+        hist = [r for r in pool if (r['season'],r['week']) in keys]
+        if len(hist)<min_cases:
+            continue
+        row = dict(player_id=p['gsisId'], season=archive['season'],
+                   adaptive_ensemble=p['adaptive'], role_volatility=latest_roles.get((p['gsisId'],archive['season'])))
+        out[sid] = dict(position=pos, points=p['adaptive'], role_volatility=row['role_volatility'],
+                        methods={m: residual_distribution(hist,row,m,min_cases) for m in METHODS},
+                        availability='UNVERIFIED', decisionAuthorized=False)
+    return out
+
+
 def replay(rows, min_cases=60, lookback=8):
     if min_cases < 2 or lookback < 1:
         raise ValueError('Invalid calibration policy')
@@ -54,16 +184,9 @@ def replay(rows, min_cases=60, lookback=8):
             hist = [x for x in past if (x['season'], x['week']) in keys]
             if len(hist) < min_cases:
                 continue
-            cut = median(x['adaptive_ensemble'] for x in hist)
-            bucket = [x for x in hist if (x['adaptive_ensemble'] >= cut) == (p >= cut)]
-            fallback = len(bucket) < min_cases
             for method in METHODS:
-                source = bucket if method == 'conditional' and not fallback else hist
-                residuals = [x['actual'] - x['adaptive_ensemble'] for x in source]
-                intervals = {level: bounds(p, residuals, level, method) for level in LEVELS}
-                center = p if method == 'symmetric' else p + median(residuals)
-                out.append(dict(r, method=method, intervals=intervals, median=center,
-                                calibration_n=len(source), fallback=method == 'conditional' and fallback))
+                result = residual_distribution(hist, r, method, min_cases)
+                out.append(dict(r, method=method, **result))
         # Entire week is frozen before ANY of its actuals enter calibration.
         for r in batch:
             prior[r['position']].append(r)
@@ -86,11 +209,10 @@ def summarize(predictions):
                                   'score': average([interval_score(y, lo, hi, level) for y, lo, hi in triples]),
                                   'below': average([y < lo for y, lo, hi in triples]),
                                   'above': average([y > hi for y, lo, hi in triples])}
-        wis = average([(0.5 * abs(r['actual'] - r['median']) + sum(
-            (1 - level / 100) / 2 * interval_score(r['actual'], *r['intervals'][level], level)
-            for level in LEVELS)) / (len(LEVELS) + 0.5) for r in rows])
+        wis = average([row_wis(r) for r in rows])
         result.append({'season': season, 'position': pos, 'method': method, 'n': n,
-                       'fallback_n': sum(r['fallback'] for r in rows), 'wis': wis, 'levels': levels})
+                       'fallback_n': sum(r['fallback'] for r in rows), 'role_used_n': sum(r['role_used'] for r in rows),
+                       'personal_used_n': sum(r['personal_n'] >= 3 for r in rows), 'wis': wis, 'levels': levels})
     return result
 
 
@@ -101,6 +223,7 @@ def main():
     ap.add_argument('--season', type=int, required=True)
     ap.add_argument('--through', type=int, required=True)
     ap.add_argument('--output', type=Path, required=True)
+    ap.add_argument('--forecast', type=Path)
     a = ap.parse_args()
     if not 1 <= a.through <= 18:
         ap.error('Invalid through week')
@@ -110,13 +233,25 @@ def main():
     history = adjust_scoring(load_history(a.history), a.pass_int_points)
     history = history[(history.season < a.season) | ((history.season == a.season) & (history.week <= a.through))]
     rows = current_replay(paired_walk_forward(efficiency_features(history))).to_dict('records')
+    roles, latest = role_rows(history)
+    for row in rows:
+        row['role_volatility'] = roles.get((row['player_id'],row['season'],row['week']))
+    predictions = replay(rows)
     result = {'status': 'RETROSPECTIVE_RESEARCH_ONLY', 'productionAuthorized': False,
               'basis': 'RECORDED_NFL_GAMES_ADJUSTED_PASS_INT_NOT_FULL_BRR',
               'policy': {'lookback': 8, 'min_cases': 60, 'levels': LEVELS},
-              'summary': summarize(replay(rows)),
+              'summary': summarize(predictions),
+              'paired': paired_bootstrap(predictions),
               'limitations': ['Revised history, not point-in-time archival evidence',
-                              'No availability, role, matchup or K/DEF candidate validated',
+                              'Role is a lagged box-score proxy; no dated health or snap/route labels',
+                              'No availability, matchup or K/DEF candidate validated',
                               'No model promotion or championship probabilities']}
+    if a.forecast:
+        archive = json.loads(a.forecast.read_text())
+        if archive['season'] != a.season or archive['targetWeek'] != a.through+1 or archive['scoring']['pass_int_points'] != a.pass_int_points:
+            raise ValueError('Forecast vintage/scoring mismatch')
+        result['forecastVintage'] = archive['referenceVintage']
+        result['future'] = future_references(rows, archive, latest)
     a.output.write_text(json.dumps(result, indent=2, allow_nan=False), encoding='utf-8')
 
 
