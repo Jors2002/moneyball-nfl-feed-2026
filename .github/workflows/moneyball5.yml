@@ -53,8 +53,11 @@ jobs:
       - name: Probar todos los módulos antes de actualizar datos
         run: python -m pytest -q
 
-      - name: Validar control de decisiones 8.2 sin datos privados
-        run: node tests/test_moneyball82_apps_script.js
+      - name: Validar todos los adaptadores Apps Script sin datos privados
+        run: |
+          node tests/test_moneyball8_apps_script.js
+          node tests/test_moneyball82_apps_script.js
+          node tests/test_moneyball9_adapters.js
 
       - name: Reusar fuentes históricas 8.0
         uses: actions/cache@v4
