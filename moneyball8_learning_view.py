@@ -130,6 +130,44 @@ def build_view(forecast, role, shadow, now=None):
                             "After first kickoff, check player-specific locks and use only independently frozen references."]}
 
 
+def attach_precision(view, shadow, report, shadow_sha):
+    """Attach only exact-vintage, non-authorizing display ranges. Fail closed."""
+    p=report.get("precisionResearch", {})
+    if not isinstance(p,dict) or p.get("schemaVersion")!=1 or p.get("status")!="EXPERIMENTAL_DISPLAY_ONLY" or p.get("decisionAuthorized") is not False:
+        return 0
+    if (p.get("referenceVintage")!=shadow["referenceVintage"] or p.get("shadowSha256")!=shadow_sha or
+            p.get("targetWeek")!=shadow["targetWeek"] or p.get("generatedAt")!=shadow["generatedAt"] or
+            p.get("basis")!="RECORDED_GAME_CONDITIONAL_NOT_FULL_BRR"):
+        return 0
+    candidates=p.get("bySleeper")
+    if not isinstance(candidates,dict):
+        return 0
+    approved={}
+    for sid,row in view["bySleeper"].items():
+        if row["state"]!="CONDITIONAL_REFERENCE_ONLY" or sid not in candidates:
+            continue
+        x=candidates[sid]
+        if not isinstance(x,dict):
+            continue
+        method="symmetric" if row["position"]=="QB" else "conditional"
+        if (row["position"] not in ("QB","RB","WR","TE") or x.get("position")!=row["position"] or
+                x.get("decisionAuthorized") is not False or x.get("method")!=method or
+                not number(x.get("points")) or x["points"]!=row["adaptiveReference"] or
+                type(x.get("calibrationN")) is not int or x["calibrationN"]<60):
+            continue
+        a,b=x.get("interval50"),x.get("interval80")
+        if not all(isinstance(v,list) and len(v)==2 and all(number(z) for z in v) for v in (a,b)):
+            continue
+        if not b[0]<=a[0]<=a[1]<=b[1]:
+            continue
+        approved[sid]={k:x[k] for k in ("position","points","method","interval50","interval80","calibrationN","decisionAuthorized")}
+    for sid,x in approved.items():
+        view["bySleeper"][sid]["precisionResearch"]=x
+    if approved:
+        view["precisionResearchStatus"]="EXPERIMENTAL_DISPLAY_ONLY"
+    return len(approved)
+
+
 def run(data_dir):
     receipt_path = data_dir / "_MONEYBALL8_PUBLICATION.json"
     receipt = json.loads(receipt_path.read_text())
@@ -151,6 +189,11 @@ def run(data_dir):
     view = build_view(forecast, role, shadow)
     view["shadowSha256"] = digest(raw)
     view["coreReceiptSha256"] = digest(receipt_path.read_bytes())
+    try:
+        report=json.loads((learning / "latest_report.json").read_text())
+        print("PRECISION_DISPLAY_ROWS",attach_precision(view,shadow,report,digest(raw)))
+    except (OSError,ValueError,TypeError,KeyError):
+        print("PRECISION_DISPLAY_UNAVAILABLE")
     out = learning / "decision_view.json"
     tmp = out.with_suffix(".tmp")
     tmp.write_bytes(stable_bytes(view))

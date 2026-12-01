@@ -388,6 +388,15 @@ def run(history, incumbent, crosswalk, schedule, output):
                               "No validated injury, matchup, K/DST or private BRR model.",
                               "No matched market forecasts; superiority unproven."],
               "productionAuthorized": False}
+    # Optional research view. Never changes forecast bytes, archived forecasts or optimizer.
+    if status == "ARCHIVED_PREGAME_SHADOW":
+        try:
+            from moneyball_precision_lab import shadow_precision
+            report["precisionResearch"] = shadow_precision(
+                replayed.to_dict("records"), forecast, hashlib.sha256(stable_bytes(forecast)).hexdigest())
+        except Exception as exc:
+            report["precisionResearch"] = {"status":"UNAVAILABLE","decisionAuthorized":False}
+            print("PRECISION_SHADOW_UNAVAILABLE", type(exc).__name__)
     for name, payload in (("latest_forecast.json", forecast), ("latest_report.json", report)):
         output.mkdir(parents=True, exist_ok=True)
         tmp = output / (name + ".tmp")

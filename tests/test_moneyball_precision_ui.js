@@ -1,0 +1,16 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const ctx=vm.createContext({console});
+vm.runInContext(fs.readFileSync('apps_script/moneyball_control_center.gs','utf8')+'\n'+fs.readFileSync('apps_script/moneyball_kdef.gs','utf8'),ctx);
+const run=s=>vm.runInContext(s,ctx);
+run(`const x={position:'WR',points:10,method:'conditional',interval50:[6,12],interval80:[1,18],calibrationN:60,decisionAuthorized:false};`);
+assert(run("mbcc36Precision_(x,'WR',10,'EXPERIMENTAL_DISPLAY_ONLY')!==null"));
+assert(run("mbcc36Precision_(x,'WR',11,'EXPERIMENTAL_DISPLAY_ONLY')===null"));
+assert(run("mbcc36Precision_({...x,decisionAuthorized:true},'WR',10,'EXPERIMENTAL_DISPLAY_ONLY')===null"));
+assert(run("mbcc36Precision_({...x,interval50:[-3,12]},'WR',10,'EXPERIMENTAL_DISPLAY_ONLY')===null"));
+assert(run("mbcc36PrecisionHtml_({gate:'REFERENCIAS_CONDICIONALES'},{precisionResearch:x,state:'CONDITIONAL_REFERENCE_ONLY',medical:{blocked:true}},{points:10})===''"));
+assert(run("mbcc36PrecisionHtml_({gate:'REFERENCIAS_CONDICIONALES'},{precisionResearch:x,state:'CONDITIONAL_REFERENCE_ONLY',medical:{code:'Q'}},{points:10}).includes('no incorpora probabilidad')"));
+run(`const errs=Array.from({length:80},(_,i)=>({week:1+Math.floor(i/10),position:'K',adaptive:8,actual:i%10}));const a=mbstPrecision_(errs);`);
+assert(run("a.byPosition.K.symmetric.n===50"));
+assert(run("a.byPosition.DEF.symmetric.n===0 && a.byPosition.DEF.symmetric.wis===null"));
+assert(run("a.decisionAuthorized===false"));
+console.log('PRECISION UI/KDEF CONTRACT OK');

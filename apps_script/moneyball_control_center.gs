@@ -73,6 +73,7 @@ function mbccBuild_(radar,view,shadow,receipt,hashes,c,now) {
       slot:slot>=0?MBCC_SLOTS[slot]:reserve.has(id)?'IR':'BANCA',state:state,medical:mbcc35Medical_(health,id),
       base:allowed?p.incumbentReference:null,adaptive:allowed?p.adaptiveReference:null,
       interval:allowed&&Array.isArray(p.adaptiveInterval80)&&p.adaptiveInterval80.length===2&&p.adaptiveInterval80.every(mbccNumber_)?p.adaptiveInterval80:null,
+      precisionResearch:allowed?mbcc36Precision_(p.precisionResearch,p.position,p.adaptiveReference,view.precisionResearchStatus):null,
       last:radar.previousMatchups?.find(t=>t.roster_id===c.rosterId)?.players_points?.[id]??null,
       signals:p&&Array.isArray(p.roleSignals)?p.roleSignals:[]};
   }).sort((a,b)=>(MBCC_SLOTS.indexOf(a.slot)<0?99:MBCC_SLOTS.indexOf(a.slot))-(MBCC_SLOTS.indexOf(b.slot)<0?99:MBCC_SLOTS.indexOf(b.slot)));
@@ -713,13 +714,26 @@ function mbcc34Status_(a,p){
  if(watch)return status('watch','A seguir · salud por confirmar');
  return status('pending','Salud por confirmar');
 }
+/** Optional Precision Lab panel. Read-only; no changes to mbcc34Reference_ or optimizer. */
+function mbcc36Precision_(x,pos,points,status){
+ if(status!=='EXPERIMENTAL_DISPLAY_ONLY'||!x||!['QB','RB','WR','TE'].includes(pos)||x.position!==pos||x.points!==points||!mbccNumber_(points)||x.decisionAuthorized!==false||x.method!==(pos==='QB'?'symmetric':'conditional')||!Number.isInteger(x.calibrationN)||x.calibrationN<60)return null;
+ const a=x.interval50,b=x.interval80,valid=v=>Array.isArray(v)&&v.length===2&&v.every(mbccNumber_);
+ if(!valid(a)||!valid(b)||!(b[0]<=a[0]&&a[0]<=a[1]&&a[1]<=b[1]))return null;
+ return {method:x.method,interval50:a.slice(),interval80:b.slice(),calibrationN:x.calibrationN,decisionAuthorized:false};
+}
+function mbcc36PrecisionHtml_(a,p,r){
+ const x=p.precisionResearch,m=p.medical||{};
+ if(a.gate!=='REFERENCIAS_CONDICIONALES'||!x||!mbccNumber_(r.points)||p.state!=='CONDITIONAL_REFERENCE_ONLY'||p.slot==='IR'||m.blocked===true)return '';
+ const f=v=>v.map(mbccFmt_).join(' a ');
+ return '<details><summary>Precision Lab · experimental</summary><small>Rango central 50%: '+f(x.interval50)+'</small><small>Rango de riesgo 80%: '+f(x.interval80)+'</small><small>'+mbccEsc_(x.method==='symmetric'?'Simétrico QB':'Condicional por nivel de producción')+' · '+mbccEsc_(x.calibrationN)+' casos de calibración.</small><p class="muted">Condicionado a partido registrado; no incorpora probabilidad de disponibilidad ni modifica el pronóstico o las decisiones del GM.</p></details>';
+}
 function mbcc34Roster_(a){
  const esc=mbccEsc_,fmt=mbccFmt_,entries=a.rows.map(p=>({p,s:mbcc34Status_(a,p)}));
  const card=({p,s})=>{
   const r=s.ref,kind=p.slot==='BANCA'?'bench':p.slot==='IR'?'ir':'starter';
   const attrs=' data-roster-card data-group="'+kind+'" data-pos="'+esc(p.position)+'" data-risk="'+(s.tone==='risk'||s.tone==='danger'||p.medical?.code==='Q')+'" data-watch="'+Boolean(s.watch)+'" data-bye="'+(p.state==='EXCLUDED_BYE')+'"';
   const interval=r.interval&&mbccNumber_(r.points)?'<small>Intervalo nominal 80%: '+r.interval.map(fmt).join(' a ')+'</small>':'';
-  return '<article class="mb34-player mb34-tone" data-tone="'+s.tone+'"'+attrs+'><div class="mb34-top"><span class="ux-eyebrow">'+esc(p.position)+' · '+esc(p.slot==='WRRB_FLEX'?'FLEX':p.slot)+'</span><span class="mb34-avatar" aria-hidden="true">'+esc(p.position)+'</span></div><h3>'+esc(p.name)+'</h3><span class="mb34-status"><span aria-hidden="true">●</span> '+esc(s.label)+'</span><div class="mb34-tags">'+(s.recommended?'<span class="mb34-chip">GM provisional</span>':'')+(s.watch?'<span class="mb34-chip mb34-purple">A seguir</span>':'')+(s.alert?'<span class="mb34-chip mb34-context">'+esc(s.alert.label)+'</span>':'')+'</div><div class="ux-pair"><div><small>S'+esc(a.previousWeek)+' real</small><strong>'+fmt(p.last)+'</strong></div><div><small>Referencia S'+esc(a.week)+'</small><strong>'+fmt(r.points)+'</strong></div></div><small>'+esc(r.label)+(r.opponent?' · vs. '+esc(r.opponent):'')+'</small>'+interval+mbcc35MedicalHtml_(p)+(s.alert?'<p class="mb34-note">'+esc(s.alert.reason)+'</p>':'')+(s.watch?'<details><summary>Tesis de scouting</summary><p>'+esc(s.watch.reason)+'</p><p>Riesgo: '+esc(s.watch.counter)+'</p><small>'+esc(s.watch.source)+'</small></details>':'')+(s.alert?'<details><summary>Fuente y revisión</summary><small>'+esc(s.alert.source)+'</small></details>':'')+(p.signals?.length?'<details><summary>Señales del modelo</summary><pre class="mb-source">'+esc(JSON.stringify(p.signals,null,2))+'</pre></details>':'')+'</article>';
+  return '<article class="mb34-player mb34-tone" data-tone="'+s.tone+'"'+attrs+'><div class="mb34-top"><span class="ux-eyebrow">'+esc(p.position)+' · '+esc(p.slot==='WRRB_FLEX'?'FLEX':p.slot)+'</span><span class="mb34-avatar" aria-hidden="true">'+esc(p.position)+'</span></div><h3>'+esc(p.name)+'</h3><span class="mb34-status"><span aria-hidden="true">●</span> '+esc(s.label)+'</span><div class="mb34-tags">'+(s.recommended?'<span class="mb34-chip">GM provisional</span>':'')+(s.watch?'<span class="mb34-chip mb34-purple">A seguir</span>':'')+(s.alert?'<span class="mb34-chip mb34-context">'+esc(s.alert.label)+'</span>':'')+'</div><div class="ux-pair"><div><small>S'+esc(a.previousWeek)+' real</small><strong>'+fmt(p.last)+'</strong></div><div><small>Referencia S'+esc(a.week)+'</small><strong>'+fmt(r.points)+'</strong></div></div><small>'+esc(r.label)+(r.opponent?' · vs. '+esc(r.opponent):'')+'</small>'+interval+mbcc36PrecisionHtml_(a,p,r)+mbcc35MedicalHtml_(p)+(s.alert?'<p class="mb34-note">'+esc(s.alert.reason)+'</p>':'')+(s.watch?'<details><summary>Tesis de scouting</summary><p>'+esc(s.watch.reason)+'</p><p>Riesgo: '+esc(s.watch.counter)+'</p><small>'+esc(s.watch.source)+'</small></details>':'')+(s.alert?'<details><summary>Fuente y revisión</summary><small>'+esc(s.alert.source)+'</small></details>':'')+(p.signals?.length?'<details><summary>Señales del modelo</summary><pre class="mb-source">'+esc(JSON.stringify(p.signals,null,2))+'</pre></details>':'')+'</article>';
  };
  const groups=[['starter','Titulares'],['bench','Banca'],['ir','Reserva de lesionados']];
  const count=t=>entries.filter(x=>x.s.tone===t).length;

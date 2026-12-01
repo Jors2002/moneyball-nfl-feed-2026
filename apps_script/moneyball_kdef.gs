@@ -94,6 +94,40 @@ function mbstMetrics_(errors,position){
  return {n:e.length,weeks:new Set(e.map(r=>r.week)).size,mae:Object.fromEntries(models.map(k=>[k,mbstMean_(e.map(r=>Math.abs((k==='adaptive'?r.adaptive:r.components[k])-r.actual)))])),
  pointAccuracy:Object.fromEntries(models.map(k=>[k,mbstPointAccuracy_(e.map(r=>r.actual),values(k))])),basis:'OBSERVED_SLEEPER_ROSTERED_RETROSPECTIVE'};
 }
+/** Calibrate on observed BRR outcomes only. No new source calls, no forecast changes. */
+function mbstPrecisionQuantile_(xs,q){
+ const a=xs.slice().sort((x,y)=>x-y),i=(a.length-1)*q,j=Math.floor(i);
+ return a[j]+(a[Math.min(j+1,a.length-1)]-a[j])*(i-j);
+}
+function mbstPrecision_(errors){
+ const levels=[40,50,60,65,70,75,80,85,90,95],methods=['symmetric','signed','conditional'],out={};
+ for(const pos of ['K','DEF']){
+  const rows=errors.filter(x=>x.position===pos&&mbstNum_(x.actual)&&mbstNum_(x.adaptive)),metrics={};
+  for(const method of methods){
+   const results=[];
+   for(const w of [...new Set(rows.map(x=>x.week))].sort((a,b)=>a-b)){
+    const past=rows.filter(x=>x.week<w&&x.week>=w-8);
+    if(past.length<30)continue;
+    const cut=mbstPrecisionQuantile_(past.map(x=>x.adaptive),.5);
+    for(const r of rows.filter(x=>x.week===w)){
+     const cohort=past.filter(x=>(x.adaptive>=cut)===(r.adaptive>=cut)),src=method==='conditional'&&cohort.length>=30?cohort:past,e=src.map(x=>x.actual-x.adaptive);
+     const q=p=>mbstPrecisionQuantile_(e,p),median=method==='symmetric'?r.adaptive:r.adaptive+q(.5),ranges={};let wis=.5*Math.abs(r.actual-median);
+     for(const l of levels){
+      const a=(1-l/100)/2,abs=e.map(Math.abs).sort((x,y)=>x-y),radius=abs[Math.min(abs.length,Math.ceil((abs.length+1)*l/100))-1];
+      const lo=method==='symmetric'?r.adaptive-radius:r.adaptive+q(a),hi=method==='symmetric'?r.adaptive+radius:r.adaptive+q(1-a);
+      const score=hi-lo+Math.max(lo-r.actual,r.actual-hi,0)/a;
+      ranges[l]={hit:lo<=r.actual&&r.actual<=hi?1:0,width:hi-lo,score};wis+=a*score;
+     }
+     results.push({wis:wis/(levels.length+.5),ranges});
+    }
+   }
+   metrics[method]={n:results.length,wis:mbstMean_(results.map(r=>r.wis)),
+      levels:Object.fromEntries(levels.map(l=>[String(l),{coverage:mbstMean_(results.map(r=>r.ranges[l].hit)),width:mbstMean_(results.map(r=>r.ranges[l].width)),score:mbstMean_(results.map(r=>r.ranges[l].score))}]))};
+  }
+  out[pos]=metrics;
+ }
+ return {status:'RETROSPECTIVE_RESEARCH_ONLY',decisionAuthorized:false,basis:'OBSERVED_SLEEPER_ROSTERED_RETROSPECTIVE',minimumPriorCases:30,byPosition:out};
+}
 function mbstForecast_(obs,schedule,week,ctx){
  const errors=mbstReplay_(obs.rows,week-1,ctx),out={};
  const candidates=new Map(MBST_TEAMS.map(t=>[t,{position:'DEF',team:t}]));
@@ -105,7 +139,7 @@ function mbstForecast_(obs,schedule,week,ctx){
    const weights=mbstWeights_(errors,p.position,week),points=mbstBlend_(estimate,weights),res=errors.filter(r=>r.position===p.position&&r.week>=week-8).map(r=>Math.abs(r.actual-r.adaptive)).sort((a,b)=>a-b);
    const radius=res.length>=30?res[Math.min(res.length-1,Math.ceil(.8*(res.length+1))-1)]:null;
    out[id]={...p,...estimate,weights,points,opponent:g.opponent,state:'CONDITIONAL_REFERENCE_ONLY',interval80:radius===null?null:[points-radius,points+radius],availability:'UNVERIFIED',decisionAuthorized:false};
- }return {byId:out,metrics:{K:mbstMetrics_(errors,'K'),DEF:mbstMetrics_(errors,'DEF')},reconciliation:obs.recon};
+ }return {byId:out,metrics:{K:mbstMetrics_(errors,'K'),DEF:mbstMetrics_(errors,'DEF')},reconciliation:obs.recon,precisionResearch:mbstPrecision_(errors)};
 }
 function mbstFetch_(url){const r=UrlFetchApp.fetch(url,{muteHttpExceptions:true,followRedirects:true});mbccAssert_(r.getResponseCode()===200,'K/DEF fuente no disponible: '+url.split('/').pop());return {text:r.getContentText('UTF-8'),hash:mbccHash_(r.getContent())};}
 function mbstPrivateFile_(name,create){
