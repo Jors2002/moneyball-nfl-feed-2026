@@ -94,6 +94,7 @@ function mbccLoad_() {
     r=mbccFetch_('_MONEYBALL8_PUBLICATION.json');
   const a=mbccBuild_(radar,v.data,s.data,r.data,{shadow:s.hash,receipt:r.hash},c,Date.now());
   try{a.gmReview=mbccGmReview_(a,mbccDecisionList_(mbccDocText_('decisions')).records,Date.now());}catch(e){a.gmReview={status:'UNAVAILABLE',reason:'No se pudo consultar el diario privado.'};}
+  for(const p of a.rows)p.medical=mbcc35ApplyReport_(p.medical,a.gmReview,p.id);
   try{a.specialTeams=typeof mbstLoad_==='function'?mbstLoad_(a,radar):{status:'PENDING',reason:'Instala KDEF.gs.'};}catch(e){a.specialTeams={status:'PENDING',reason:'No se pudo verificar el archivo K/DEF: '+e.message};}
   if(a.specialTeams.status==='SHADOW')for(const p of a.rows){const v=a.specialTeams.byId[p.id];if(p.position==='N/D'&&v?.position==='K'&&p.slot==='BANCA')p.position='K';}
   return a;
@@ -689,10 +690,10 @@ function mbcc34Reference_(a,p){
 function mbcc34Status_(a,p){
  const g=a.gmReview||{},valid=g.status==='CONDITIONAL_GM_REVIEW',alert=valid?g.alerts.find(x=>x.id===p.id):null,watch=valid?g.hunches.find(x=>x.id===p.id):null,ref=mbcc34Reference_(a,p);
  const status=(tone,label)=>({tone,label,alert,watch,ref,recommended:valid&&g.lineup.includes(p.id)});
- if(p.slot==='IR'||p.state==='IR')return status('neutral','En IR fantasy');
- if(p.state==='EXCLUDED_BYE')return status('calendar','Descanso (BYE)');
  const m=p.medical||{};
  if(m.blocked===true)return status('danger',m.label);
+ if(p.slot==='IR'||p.state==='IR')return status('neutral','En IR fantasy');
+ if(p.state==='EXCLUDED_BYE')return status('calendar','Descanso (BYE)');
  if(m.code==='Q')return status('pending',m.label);
  if(m.code==='D'||m.code==='RECOVERY'||m.code==='OTHER')return status('risk',m.label);
  if(alert){
@@ -704,7 +705,7 @@ function mbcc34Status_(a,p){
   return status('pending',label);
  }
  if(p.state==='ROLE_REVIEW_REQUIRED')return status('risk','Revisar rol');
- if(m.code==='CLEAR')return status('positive','Healthy · sin lesión reportada');
+ if(m.code==='CLEAR')return status('positive',m.label||'Healthy · sin lesión reportada');
  if(!mbccNumber_(ref.points))return status('neutral',ref.label);
  if(p.position==='DEF')return status('info','Salud individual no aplica a DEF');
  if(p.position==='K')return status('info','Disponibilidad no verificada');
@@ -777,7 +778,7 @@ function mbcc35Medical_(snapshot,id){
  const p=snapshot.byId[id];
  if(!p)return missing;
  const d=(p.designation||'').trim().toLowerCase(),status=String(p.rosterStatus||'').trim().toLowerCase();
- const result=(code,label,blocked=false)=>({code,label,blocked,observedAt:snapshot.observedAt,designation:p.designation,practice:p.practice,previousRisk:p.lastRisk});
+ const result=(code,label,blocked=false)=>({code,label,blocked,observedAt:snapshot.observedAt,designation:p.designation,practice:p.practice,previousRisk:p.lastRisk,lastRiskAt:p.lastRiskAt});
  // Specific absence designations take precedence; NFL roster status is distinct from fantasy IR.
  if(['ir','injured reserve','pup','nfi','suspended','sus'].includes(d)||['ir','injured reserve','pup','nfi','suspended'].includes(status))return result('ABSENT',p.designation||p.rosterStatus,true);
  if(p.designationPresent!==true||!(p.designation===null||typeof p.designation==='string'))return missing;
@@ -786,13 +787,14 @@ function mbcc35Medical_(snapshot,id){
  if(d==='questionable'||d==='q')return result('Q','Questionable · Sleeper');
  if(d&&!['healthy','active','none'].includes(d))return result('OTHER','Revisar: '+p.designation);
  const stamp=Date.parse(p.lastRiskAt),observed=Date.parse(snapshot.observedAt);
- if(Number.isFinite(stamp)&&stamp<=observed&&observed-stamp<=7*86400000)return result('RECOVERY','Sin etiqueta actual · revisar recuperación');
- if(p.active===true&&typeof p.team==='string'&&p.team.trim()&&(!status||status==='active'))return result('CLEAR','Healthy · sin lesión reportada');
+ const active=p.active===true&&typeof p.team==='string'&&p.team.trim()&&(!status||status==='active');
+ if(Number.isFinite(stamp)&&stamp<=observed&&observed-stamp<=7*86400000)return {...result('RECOVERY','Sin etiqueta actual · revisar recuperación'),clearable:Boolean(active)};
+ if(active)return result('CLEAR','Healthy · sin lesión reportada');
  return result('UNKNOWN','Salud por confirmar');
 }
 function mbcc35MedicalHtml_(p){
  const m=p.medical;if(!m?.observedAt)return '';
- return '<div class="mb35-source"><small>'+mbccEsc_(m.label)+' · Sleeper</small><small>Consultado: '+mbccEsc_(m.observedAt)+' UTC</small>'+(m.practice?'<small>Práctica en catálogo: '+mbccEsc_(m.practice)+' (fecha del reporte no verificada)</small>':'')+(m.code==='RECOVERY'?'<small>Designación reciente: '+mbccEsc_(m.previousRisk||'N/D')+'</small>':'')+'</div>';
+ return '<div class="mb35-source"><small>'+mbccEsc_(m.label)+' · Sleeper</small><small>Consultado: '+mbccEsc_(m.observedAt)+' UTC</small>'+(m.practice?'<small>Práctica en catálogo: '+mbccEsc_(m.practice)+' (fecha del reporte no verificada)</small>':'')+(m.code==='RECOVERY'?'<small>Designación reciente: '+mbccEsc_(m.previousRisk||'N/D')+'</small>':'')+(m.report?'<details><summary>Reporte contrastado por GM</summary><small>'+mbccEsc_(m.report.reportedAt)+' · '+mbccEsc_(m.report.source)+'</small></details>':'')+'</div>';
 }
 function mbcc35FullHtml_(a){
  if(typeof mbstFullHtml_!=='function')return '';
@@ -801,4 +803,18 @@ function mbcc35FullHtml_(a){
 }
 function mbcc35Css_(){
  return '.mb35-source{border-top:1px solid var(--tone-border,#dce3eb);padding-top:7px;margin-top:7px;display:grid;gap:3px}.mb34-player>small{display:block;margin-top:4px}.mb34-context{background:#fff7e9;border-color:#ead4b7;color:#854d0e}.mb34-player[data-tone=positive] .mb34-status{color:#166534}';
+}
+
+/** Optional dated, manually verified source from the private weekly GM review.
+ * No inference of medical clearance from an undated practice field.
+ */
+function mbcc35ApplyReport_(medical,review,id){
+ const m=medical||{code:'UNKNOWN',label:'Salud por confirmar',blocked:false};
+ if(review?.status!=='CONDITIONAL_GM_REVIEW'||!Array.isArray(review.healthEvidence)||review.healthEvidence.length>28||m.blocked)return m;
+ const reviewed=Date.parse(review.reviewedAt),events=review.healthEvidence.filter(e=>e&&e.id===id&&['CLEARED','FULL_PRACTICE_NO_DESIGNATION','INJURY_LIMITED','INJURY_DNP'].includes(e.kind)&&typeof e.source==='string'&&e.source.trim()&&e.source.length<=1000&&typeof e.reportedAt==='string'&&/([zZ]|[+-]\d\d:\d\d)$/.test(e.reportedAt)&&Number.isFinite(Date.parse(e.reportedAt))&&Date.parse(e.reportedAt)<=reviewed&&reviewed-Date.parse(e.reportedAt)<=48*3600000).sort((a,b)=>Date.parse(b.reportedAt)-Date.parse(a.reportedAt));
+ if(!events.length)return m;
+ const e=events[0],report={reportedAt:e.reportedAt,source:e.source};
+ if(['INJURY_LIMITED','INJURY_DNP'].includes(e.kind)&&!['Q','D','OTHER'].includes(m.code)&&m.observedAt)return {...m,code:'OTHER',label:'Riesgo reportado · '+(e.kind==='INJURY_DNP'?'no entrenó por lesión':'práctica limitada por lesión'),report};
+ if(['CLEARED','FULL_PRACTICE_NO_DESIGNATION'].includes(e.kind)&&['CLEAR','RECOVERY'].includes(m.code)&&(m.code==='CLEAR'||m.clearable===true&&Date.parse(e.reportedAt)>Date.parse(m.lastRiskAt)))return {...m,code:'CLEAR',label:'Healthy · reporte contrastado',report};
+ return m;
 }
