@@ -1,0 +1,165 @@
+"""Read-only decision-support view of the adaptive NFL forecast.
+
+This is not a lineup authorization, availability model, or BRR scoring model.
+Keep research vintages unchanged, never pass bye/role-restricted estimates to
+the decision view. Verify the core publication receipt and the exact shadow
+archive before constructing the view.
+"""
+from __future__ import annotations
+import argparse
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+
+from moneyball8_publication import validate_pair
+from moneyball8_learning import MODELS, stable_bytes
+
+NAMES = ("_MONEYBALL_FEED_2026.json.gz", "_MONEYBALL8_FORECAST_2026.json.gz",
+         "_MONEYBALL8_ROLE_2026.json.gz")
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def number(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def time(value):
+    d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if d.tzinfo is None:
+        raise ValueError("Timezone required")
+    return d.astimezone(timezone.utc)
+
+
+def check_shadow(forecast, shadow, now):
+    if (shadow.get("schemaVersion") != 1 or
+            shadow.get("status") != "ARCHIVED_PREGAME_SHADOW" or
+            shadow.get("productionAuthorized") is not False):
+        raise ValueError("Not an archived, non-authorizing shadow forecast")
+    for k in ("season", "asOfWeek", "targetWeek"):
+        if shadow.get(k) != forecast.get(k):
+            raise ValueError("Shadow cutoff mismatch")
+    if shadow.get("referenceVintage") != forecast.get("predictionVintage"):
+        raise ValueError("Shadow vintage mismatch")
+    if shadow.get("scoring") != {"basis": "nflverse_ppr",
+                                 "pass_int_points": forecast["scoring"]["pass_int_points"]}:
+        raise ValueError("Scoring mismatch")
+    generated = time(shadow["generatedAt"])
+    if (generated < time(forecast["generatedAt"]) or
+            generated >= time(shadow["earliestKickoff"]) or generated > now):
+        raise ValueError("Shadow capture timing invalid")
+    if not isinstance(shadow.get("bySleeper"), dict) or set(shadow["bySleeper"]) - set(forecast["bySleeper"]):
+        raise ValueError("Unexpected shadow IDs")
+
+
+def check_player(base, player):
+    if (player.get("position") != base["position"] or
+            player.get("incumbent") != base["projection"] or
+            player.get("decisionAuthorized") is not False or
+            player.get("availability") != "UNVERIFIED" or
+            not number(player.get("adaptive"))):
+        raise ValueError("Shadow player contract mismatch")
+    values, weights = player["components"], player["weights"]
+    if set(values) != set(MODELS) or set(weights) != set(MODELS):
+        raise ValueError("Incomplete model vector")
+    if not all(number(v) for v in values.values()) or not all(number(w) and w >= 0 for w in weights.values()):
+        raise ValueError("Nonfinite model vector")
+    if not math.isclose(sum(weights.values()), 1, abs_tol=1e-8):
+        raise ValueError("Weights not normalized")
+    if not math.isclose(sum(values[m] * weights[m] for m in MODELS), player["adaptive"], rel_tol=0, abs_tol=0.00011):
+        raise ValueError("Weighted prediction mismatch")
+    bounds = player.get("interval80")
+    if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 2 or
+                               not all(number(x) for x in bounds) or not bounds[0] <= player["adaptive"] <= bounds[1]):
+        raise ValueError("Invalid interval")
+
+
+def build_view(forecast, role, shadow, now=None):
+    now = now or datetime.now(timezone.utc)
+    check_shadow(forecast, shadow, now)
+    rows = {}
+    for sid, base in forecast["bySleeper"].items():
+        context = role["bySleeper"][sid]
+        r, sched = context["roleEvaluation"], context["targetWeekSchedule"]
+        if sched.get("week") != forecast["targetWeek"]:
+            raise ValueError("Schedule week mismatch")
+        player = shadow["bySleeper"].get(sid)
+        if player is not None:
+            check_player(base, player)
+        if sched.get("status") == "BYE" or r.get("status") == "TARGET_WEEK_BYE":
+            state = "EXCLUDED_BYE"
+        elif sched.get("status") != "SCHEDULED":
+            state = "SCHEDULE_UNVERIFIED"
+        elif r.get("decisionAllowed") is not True:
+            state = "ROLE_REVIEW_REQUIRED"
+        elif player is None:
+            state = "SHADOW_MISSING"
+        elif now >= time(shadow["earliestKickoff"]):
+            state = "PREGAME_WINDOW_ENDED_RECHECK_LOCKS"
+        else:
+            state = "CONDITIONAL_REFERENCE_ONLY"
+        usable = state == "CONDITIONAL_REFERENCE_ONLY"
+        rows[sid] = {"name": base["name"], "position": base["position"],
+                     "team": sched.get("team"), "state": state,
+                     "roleStatus": r.get("status"), "roleSignals": r.get("signals", []),
+                     "causeEvidence": r.get("causeEvidence", []),
+                     "incumbentReference": base["projection"] if usable else None,
+                     "adaptiveReference": player["adaptive"] if usable else None,
+                     "adaptiveInterval80": player.get("interval80") if usable else None,
+                     "modelSpread": round(max(player["components"].values()) -
+                                          min(player["components"].values()), 4) if usable else None,
+                     "availability": "UNVERIFIED", "decisionAuthorized": False}
+    from collections import Counter
+    return {"schemaVersion": 1, "status": "CONDITIONAL_RESEARCH_VIEW",
+            "season": forecast["season"], "asOfWeek": forecast["asOfWeek"],
+            "targetWeek": forecast["targetWeek"], "generatedAt": now.isoformat(),
+            "referenceVintage": forecast["predictionVintage"],
+            "shadowGeneratedAt": shadow["generatedAt"],
+            "earliestKickoff": shadow["earliestKickoff"], "scoring": shadow["scoring"],
+            "counts": dict(Counter(r["state"] for r in rows.values())),
+            "bySleeper": rows, "decisionAuthorized": False,
+            "limitations": ["Availability and actual role must be checked independently.",
+                            "NFLverse scoring basis, not full private league scoring.",
+                            "Model spread is disagreement, not a calibrated interval.",
+                            "Never treat a null or a bye as a numeric fantasy estimate.",
+                            "After first kickoff, check player-specific locks and use only independently frozen references."]}
+
+
+def run(data_dir):
+    receipt_path = data_dir / "_MONEYBALL8_PUBLICATION.json"
+    receipt = json.loads(receipt_path.read_text())
+    if receipt.get("status") not in ("SUCCESS", "PARTIAL") or set(receipt.get("sha256", {})) != set(NAMES):
+        raise ValueError("Invalid receipt")
+    for name in NAMES:
+        if digest((data_dir / name).read_bytes()) != receipt["sha256"][name]:
+            raise ValueError("Receipt hash mismatch")
+    source, forecast, role = (json.loads(gzip.decompress((data_dir / name).read_bytes())) for name in NAMES)
+    n = validate_pair(source, forecast, role, receipt["producer"])
+    if (receipt["forecastVintage"] != forecast["predictionVintage"] or
+            receipt["targetWeek"] != forecast["targetWeek"] or receipt["players"] != n):
+        raise ValueError("Receipt metadata mismatch")
+    learning = data_dir / "learning"
+    raw = (learning / "latest_forecast.json").read_bytes()
+    shadow = json.loads(raw)
+    if (learning / "vintages" / (digest(raw) + ".json")).read_bytes() != raw:
+        raise ValueError("Missing exact shadow archive")
+    view = build_view(forecast, role, shadow)
+    view["shadowSha256"] = digest(raw)
+    view["coreReceiptSha256"] = digest(receipt_path.read_bytes())
+    out = learning / "decision_view.json"
+    tmp = out.with_suffix(".tmp")
+    tmp.write_bytes(stable_bytes(view))
+    tmp.replace(out)
+    print("OMEGA_LEARNING_VIEW_OK", view["targetWeek"], view["counts"])
+    return view
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--data-dir", type=Path, required=True)
+    run(ap.parse_args().data_dir)

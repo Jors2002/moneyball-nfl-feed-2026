@@ -158,6 +158,7 @@ jobs:
             --crosswalk .cache/moneyball8/db_playerids.csv \
             --schedule .cache/moneyball8/role_games.csv \
             --output data/learning
+          python moneyball8_learning_view.py --data-dir data
 
       - name: Publicar feed comprimido
         id: publish

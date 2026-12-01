@@ -4,6 +4,8 @@ on:
     paths:
       - 'moneyball8_efficiency.py'
       - 'moneyball8_learning.py'
+      - 'moneyball8_learning_view.py'
+      - 'tests/test_moneyball8_learning_view.py'
       - 'tests/test_moneyball8_learning.py'
       - 'tests/test_moneyball8_efficiency.py'
       - '.github/workflows/moneyball-efficiency-shadow.yml'
@@ -21,7 +23,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - run: python -m pytest -q tests/test_moneyball8_efficiency.py tests/test_moneyball8_learning.py
+      - run: python -m pytest -q tests/test_moneyball8_efficiency.py tests/test_moneyball8_learning.py tests/test_moneyball8_learning_view.py
       - name: Fetch historical public NFL stats and evaluate paired cohort
         run: |
           python - <<'PY'
@@ -55,11 +57,12 @@ jobs:
           fetch('https://raw.githubusercontent.com/dynastyprocess/data/master/files/db_playerids.csv',Path('.cache/moneyball8/db_playerids.csv'))
           fetch('https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv',Path('.cache/moneyball8/role_games.csv'))
           PY
-          python moneyball8_learning.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --incumbent data/_MONEYBALL8_FORECAST_2026.json.gz --crosswalk .cache/moneyball8/db_playerids.csv --schedule .cache/moneyball8/role_games.csv --output shadow-learning
+          python moneyball8_learning.py --history .cache/moneyball8/stats_player_week_2023.csv --history .cache/moneyball8/stats_player_week_2024.csv --history .cache/moneyball8/stats_player_week_2025.csv --history .cache/moneyball8/stats_player_week_2026.csv --incumbent data/_MONEYBALL8_FORECAST_2026.json.gz --crosswalk .cache/moneyball8/db_playerids.csv --schedule .cache/moneyball8/role_games.csv --output data/learning
+          python moneyball8_learning_view.py --data-dir data
       - uses: actions/upload-artifact@v4
         with:
           name: moneyball-efficiency-shadow
           path: |
             shadow-report.json
-            shadow-learning/
+            data/learning/
           if-no-files-found: error
