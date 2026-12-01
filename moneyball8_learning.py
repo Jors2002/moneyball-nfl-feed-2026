@@ -239,6 +239,73 @@ def grade_archives(folder, history, season, through, scoring):
     return reports
 
 
+def archived_feedback(folder, history, schedule, season, through, scoring):
+    """Use one genuinely captured candidate vintage per completed week.
+
+    Latest eligible pre-first-kickoff snapshot per week is deterministic.
+    Require archived hash and current schedule consistency. This validates
+    local capture timestamps, not independently authenticated provider times.
+    Do not double-count multiple refreshes of the same player/week.
+    """
+    chosen = {}
+    for path in sorted(folder.glob("*.json")):
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != path.stem:
+            raise ValueError("Archive hash mismatch")
+        obj = json.loads(raw)
+        if obj["season"] != season or obj["targetWeek"] > through or obj["scoring"] != scoring:
+            continue
+        w = obj["targetWeek"]
+        generated = datetime.fromisoformat(obj["generatedAt"])
+        if generated.tzinfo is None or generated >= earliest_kickoff(schedule, season, w):
+            continue
+        if obj.get("policy") != POLICY:
+            continue
+        key = (generated, path.stem)
+        if w not in chosen or key > chosen[w][0]:
+            chosen[w] = (key, obj)
+    rows, coverage = [], []
+    for w, (key, obj) in sorted(chosen.items()):
+        actual = history[(history.season == season) & (history.week == w)].set_index("player_id")
+        before = len(rows)
+        for p in obj["bySleeper"].values():
+            gid = p["gsisId"]
+            if gid not in actual.index or actual.loc[gid, "position"] != p["position"]:
+                continue
+            y = float(actual.loc[gid, "fantasy_points_ppr"])
+            if not math.isfinite(y):
+                continue
+            components = p.get("components", {})
+            if set(components) != set(MODELS) or not all(math.isfinite(float(x)) for x in components.values()):
+                raise ValueError("Incomplete archived model vector")
+            rows.append({"player_id": gid, "season": season, "week": w,
+                         "position": p["position"], "actual": y,
+                         "feature_through_week": obj["asOfWeek"],
+                         **components, ADAPTIVE: p["adaptive"]})
+        coverage.append({"week": w, "archive": key[1],
+                         "eligible": len(obj["bySleeper"]), "matched": len(rows) - before})
+    data = pd.DataFrame(rows)
+    if not data.empty and data.duplicated(["player_id", "season", "week"]).any():
+        raise ValueError("Duplicate archived feedback player-week")
+    return data, coverage
+
+
+def combine_feedback(retrospective, archived):
+    """Replace matched position-weeks with as-issued predictions, never pool duplicates.
+
+    Keep retrospective history for earlier weeks only where no archive has
+    matched outcomes. Archive coverage is reported separately; no missing
+    outcome is fabricated. Do not re-evaluate the historical replay using
+    later information. Used only for the next forecast's model weights.
+    """
+    if archived.empty:
+        return retrospective
+    keys = set(zip(archived.season, archived.week, archived.position))
+    retained = retrospective[[k not in keys for k in zip(
+        retrospective.season, retrospective.week, retrospective.position)]]
+    return pd.concat([retained, archived], ignore_index=True)
+
+
 def run(history, incumbent, crosswalk, schedule, output):
     season, through = incumbent["season"], incumbent["asOfWeek"]
     if incumbent["targetWeek"] != through + 1:
@@ -252,13 +319,15 @@ def run(history, incumbent, crosswalk, schedule, output):
     periods = {}
     for year in (season - 2, season - 1, season):
         periods[str(year)] = {pos: summarize(p) for pos, p in replayed[replayed.season == year].groupby("position")}
-    players = next_forecasts(history, replayed, incumbent, crosswalk)
+    archive_dir = output / "vintages"
+    score_id = {"basis": "nflverse_ppr", "pass_int_points": scoring}
+    feedback, feedback_coverage = archived_feedback(archive_dir, history, schedule, season, through, score_id)
+    learning_history = combine_feedback(replayed, feedback)
+    players = next_forecasts(history, learning_history, incumbent, crosswalk)
     if not players:
         raise ValueError("No mapped candidates")
     kickoff = earliest_kickoff(schedule, season, through + 1)
     now = datetime.now(timezone.utc)
-    archive_dir = output / "vintages"
-    score_id = {"basis": "nflverse_ppr", "pass_int_points": scoring}
     status = "ARCHIVED_PREGAME_SHADOW" if now < kickoff else "LATE_NOT_ARCHIVED"
     forecast = {"schemaVersion": 1, "season": season, "asOfWeek": through,
                 "targetWeek": through + 1, "generatedAt": now.isoformat(),
@@ -271,6 +340,8 @@ def run(history, incumbent, crosswalk, schedule, output):
               "referenceVintage": incumbent["predictionVintage"], "policy": POLICY,
               "retrospective": periods,
               "prospective": grade_archives(archive_dir, history, season, through, score_id),
+              "asIssuedFeedback": feedback_coverage,
+              "feedbackPolicy": "LATEST_PREGAME_VINTAGE_PER_WEEK_REPLACES_RETROSPECTIVE_POSITION_WEEK",
               "coverage": {"matched": len(players), "incumbent": len(incumbent["bySleeper"])},
               "limitations": ["Revised historical inputs; not point-in-time historical proof.",
                               "Conditional recorded-game cohort; missing/absent players not zero.",
