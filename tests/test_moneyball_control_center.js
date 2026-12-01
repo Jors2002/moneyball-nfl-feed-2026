@@ -265,8 +265,8 @@ const hist=[];for(let w=1;w<=8;w++){for(let i=0;i<6;i++){hist.push({week:w,posit
 const replay=ctx.mbstReplay_(hist,8);assert(replay.length>0);assert(replay.every(x=>x.week>=5));
 const altered=hist.map(r=>r.week===8?{...r,actual:999}:r);
 const before=ctx.mbstReplay_(hist,8).filter(r=>r.week===8).map(r=>r.adaptive);
-const after=ctx.mbstReplay_(altered,8).filter(r=>r.week===8).map(r=>r.adaptive);
-assert.equal(JSON.stringify(before),JSON.stringify(after));
+const kdefAfter=ctx.mbstReplay_(altered,8).filter(r=>r.week===8).map(r=>r.adaptive);
+assert.equal(JSON.stringify(before),JSON.stringify(kdefAfter));
 const wts=ctx.mbstWeights_(replay,'K',9);assert(Math.abs(Object.values(wts).reduce((s,x)=>s+x,0)-1)<1e-10);
 const modelRef=(position,points)=>({position,points,state:'CONDITIONAL_REFERENCE_ONLY',decisionAuthorized:false,opponent:'TEST',sample:7});
 const candidateRows=[...a31.rows.filter(p=>!['K','DEF'].includes(p.position)),{id:'k',name:'Kicker',position:'K',slot:'K',state:'SIN_MODELO',adaptive:null},{id:'def',name:'DST A',position:'DEF',slot:'DEF',state:'SIN_MODELO',adaptive:null},{id:'def2',name:'DST B',position:'DEF',slot:'BANCA',state:'SIN_MODELO',adaptive:null}];
