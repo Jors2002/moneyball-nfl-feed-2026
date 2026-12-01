@@ -114,3 +114,30 @@ def test_archive_feedback_uses_latest_pre_kickoff_and_no_double_count(tmp_path, 
     combined = learning.combine_feedback(replay(sample()), feedback)
     assert len(combined[combined.week == 12]) == 1
     assert len(combined[combined.week < 12]) == 80
+
+
+def test_target85_fixed_tolerance_counts_zero_and_outlier():
+    from moneyball8_learning import point_accuracy
+    r = point_accuracy([0, 10, 20, -2, 50], [5, 13, 27, 0, 1])
+    assert r["hits"] == {"3": 2, "5": 3, "7": 4}
+    assert r["rates"]["5"] == .6
+    assert r["goal_met_on_sample"] is False
+    assert point_accuracy([], [])["rates"]["5"] is None
+    assert point_accuracy([0]*20, [0]*17+[20]*3)["goal_met_on_sample"] is False
+    assert point_accuracy([0]*20, [0]*18+[20]*2)["goal_met_on_sample"] is True
+    for a, p in (([1], []), ([float("nan")], [1]), ([1], [float("inf")])):
+        with pytest.raises(ValueError):
+            point_accuracy(a, p)
+
+
+def test_target85_micro_macro_and_no_mixed_basis():
+    from moneyball8_learning import target85_summary
+    r = replay(sample())
+    r.loc[r.index[:10], "position"] = "WR"
+    r.loc[r.position == "WR", ADAPTIVE] = r.loc[r.position == "WR", "actual"] + 10
+    r.loc[r.position == "RB", ADAPTIVE] = r.loc[r.position == "RB", "actual"]
+    x = target85_summary(r)
+    assert x["micro"][ADAPTIVE]["rates"]["5"] == pytest.approx(80/90)
+    assert x["macroAdaptiveAt5"] == .5
+    assert x["positionsCovered"] == ["RB", "WR"]
+    assert x["basis"].endswith("NOT_FULL_BRR")
