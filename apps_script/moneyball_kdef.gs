@@ -84,8 +84,15 @@ function mbstReplay_(rows,cutoff,ctx){
  for(let w=1;w<=cutoff;w++){const batch=[];for(const r of rows.filter(x=>x.week===w)){const p=mbstPredict_(rows,r.position,r.id,r.opponent,w,ctx);if(!p)continue;const weights=mbstWeights_(errors,r.position,w);batch.push({week:w,position:r.position,actual:r.actual,components:p.components,adaptive:mbstBlend_(p,weights)});}errors.push(...batch);}
  return errors;
 }
+function mbstPointAccuracy_(actual,predicted){
+ mbccAssert_(Array.isArray(actual)&&Array.isArray(predicted)&&actual.length===predicted.length&&actual.every(mbstNum_)&&predicted.every(mbstNum_),'Target85: resultados no conciliados.');
+ const errors=actual.map((v,i)=>Math.abs(v-predicted[i])),hits=Object.fromEntries([3,5,7].map(t=>[String(t),errors.filter(x=>x<=t).length]));
+ return {n:errors.length,hits,rates:Object.fromEntries(Object.entries(hits).map(([k,v])=>[k,errors.length?v/errors.length:null])),goal_met_on_sample:errors.length?hits['5']/errors.length>.85:null};
+}
 function mbstMetrics_(errors,position){
- const e=errors.filter(r=>r.position===position);return {n:e.length,weeks:new Set(e.map(r=>r.week)).size,mae:Object.fromEntries([...MBST_MODELS,'adaptive'].map(k=>[k,mbstMean_(e.map(r=>Math.abs((k==='adaptive'?r.adaptive:r.components[k])-r.actual)))]))};
+ const e=errors.filter(r=>r.position===position),models=[...MBST_MODELS,'adaptive'],values=k=>e.map(r=>k==='adaptive'?r.adaptive:r.components[k]);
+ return {n:e.length,weeks:new Set(e.map(r=>r.week)).size,mae:Object.fromEntries(models.map(k=>[k,mbstMean_(e.map(r=>Math.abs((k==='adaptive'?r.adaptive:r.components[k])-r.actual)))])),
+ pointAccuracy:Object.fromEntries(models.map(k=>[k,mbstPointAccuracy_(e.map(r=>r.actual),values(k))])),basis:'OBSERVED_SLEEPER_ROSTERED_RETROSPECTIVE'};
 }
 function mbstForecast_(obs,schedule,week,ctx){
  const errors=mbstReplay_(obs.rows,week-1,ctx),out={};
