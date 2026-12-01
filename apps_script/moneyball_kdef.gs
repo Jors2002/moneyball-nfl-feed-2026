@@ -15,7 +15,7 @@ function mbstCsv_(text,parse,required){
  const table=parse(text),head=table.shift();mbccAssert_(head&&new Set(head).size===head.length&&required.every(k=>head.includes(k)),'K/DEF: columnas de fuente incompletas.');
  return table.filter(r=>r.some(x=>x!=='')).map(r=>{mbccAssert_(r.length===head.length,'Fila CSV incompleta.');return Object.fromEntries(head.map((k,i)=>[k,r[i]]));});
 }
-function mbstCount_(x){return typeof x==='string'&&/^\d+$/.test(x)?Number(x):null;}
+function mbstCount_(x){return typeof x==='string'&&/^\d+(?:\.0+)?$/.test(x)&&Number.isSafeInteger(Number(x))?Number(x):null;}
 function mbstRules_(s){
  const keys=MBST_FG.map(k=>'fgm_'+(k==='60_'?'60p':k)).concat(['fgmiss','xpm','xpmiss','sack','int','fum_rec','ff','def_td','safe','blk_kick','pts_allow_0','pts_allow_1_6','pts_allow_7_13','pts_allow_14_20','pts_allow_21_27','pts_allow_28_34','pts_allow_35p']);
  mbccAssert_(s&&keys.every(k=>mbstNum_(s[k]))&&Object.values(s).every(mbstNum_),'K/DEF: scoring incompleto.');
