@@ -81,6 +81,7 @@ function mbccBuild_(radar,view,shadow,receipt,hashes,c,now) {
     kickoff:view.earliestKickoff,record:st.wins+'-'+st.losses,priority:st.waiver_position,
     pf:mbccNumber_(st.fpts)&&mbccNumber_(st.fpts_decimal)?st.fpts+st.fpts_decimal/100:null,
     decisions:radar.registry?.structuredDecisions??null,scoringKeys:Object.keys(radar.scoring_settings).length,
+    auditScoring:Object.fromEntries(['rec','pass_td','pass_int','fum_lost','rush_yd','rec_yd','pass_yd','rush_td','rec_td'].map(k=>[k,mbccNumber_(radar.scoring_settings[k])?radar.scoring_settings[k]:null])),
     rows:rows,counts:view.counts||{},previousWeek:radar.previousWeek,
     rosterCount:rows.length,decisionAuthorized:false,injuries:radar.injuryStatus,receiptStatus:receipt.status,
     sourceVintage:view.referenceVintage};
@@ -115,7 +116,7 @@ function mbccHtml_(a) {
     '<section><h2>Comparador de sensibilidad RB / WR</h2><p>Contrasta referencias disponibles. No es optimización legal ni pronóstico médico.</p><div class="compare"><select id="p1">'+options+'</select><select id="p2">'+options+'</select><label>Reducción A <input id="risk" type="range" min="0" max="50" value="0"> <span id="pct">0%</span></label></div><p id="delta" aria-live="polite"></p></section>'+
     mbccOptimizerHtml_(a)+
     mbccCommitteeHtml_()+
-    '<section><h2>Integridad y aprendizaje</h2><p>'+esc(a.scoringKeys)+' reglas de scoring · Recibo '+esc(a.receiptStatus)+' · '+esc(a.decisions)+' decisiones registradas en radar.</p><p><a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/latest_report.json">Informe histórico y prospectivo del motor</a> · <a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/decision_view.json">Vista de referencia validada</a></p><p>Comité IA: intercambio manual; no API conectada. K/DEF y disponibilidad: no modelados aquí.</p></section>'+
+    '<section><h2>Integridad y aprendizaje</h2><p>'+esc(a.scoringKeys)+' reglas de scoring · Recibo '+esc(a.receiptStatus)+' · '+esc(a.decisions)+' decisiones registradas en radar.</p><p><a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/latest_report.json">Informe histórico y prospectivo del motor</a> · <a target="_blank" rel="noopener noreferrer" href="https://github.com/Jors2002/moneyball-nfl-feed-2026/blob/main/data/learning/decision_view.json">Vista de referencia validada</a></p><p>Comité IA: intercambio manual y archivo privado; no API conectada. K/DEF y disponibilidad: no modelados aquí.</p></section>'+
     '<footer>Solo lectura · Sin movimientos en Sleeper · Vintage '+esc(a.sourceVintage)+'</footer></main><script>'+
     'const A=document.getElementById("p1"),B=document.getElementById("p2"),R=document.getElementById("risk");if(B.options.length>1)B.selectedIndex=1;function calc(){document.getElementById("pct").textContent=R.value+"%";const out=document.getElementById("delta");if(!A.value||!B.value){out.textContent="Sin dos referencias utilizables.";return}const x=Number(A.value)*(1-Number(R.value)/100),y=Number(B.value);out.textContent="A: "+x.toFixed(2)+" · B: "+y.toFixed(2)+" · Diferencia A−B: "+(x-y).toFixed(2)+" puntos";}for(const el of [A,B,R])el.addEventListener("input",calc);calc();document.getElementById("reload").addEventListener("click",()=>location.reload());</script></body></html>';
 }
@@ -221,12 +222,12 @@ function mbccAuditContext_(a){
     code:'P'+String(i+1).padStart(2,'0'),name:p.name,position:p.position,
     restriction:p.state==='EXCLUDED_BYE'?'BYE':p.slot==='IR'||p.state==='IR'?'IR':'AVAILABILITY_UNVERIFIED'
   }));
-  const identity={schemaVersion:1,week:a.week,referenceVintage:a.sourceVintage,candidates:candidates};
-  return {packetId:mbccAuditHash_(identity),week:a.week,candidates:candidates,referenceVintage:a.sourceVintage};
+  const identity={schemaVersion:1,week:a.week,referenceVintage:a.sourceVintage,candidates:candidates,scoring:a.auditScoring||{}};
+  return {packetId:mbccAuditHash_(identity),week:a.week,candidates:candidates,referenceVintage:a.sourceVintage,scoring:identity.scoring};
 }
 function mbccAuditPrompt_(c){
-  const share={schemaVersion:1,packetId:c.packetId,week:c.week,candidates:c.candidates};
-  return 'AUDITORIA INDEPENDIENTE MONEYBALL. No tienes la alineación actual ni los pronósticos de Moneyball. Investiga con fuentes verificables y fechadas; no uses una proyección como evidencia de salud. Full PPR, 4 puntos por TD de pase, -1 INT de QB, -2 fumble perdido; este resumen no certifica todas las reglas. Evalúa los siete slots QB/2RB/2WR/TE/FLEX RB-WR. No elijas BYE o IR. Analiza TODOS los candidatos, incluso excluidos, según talento, conversión, oportunidades premium, uso reciente, rival, salud y contexto. Si no puedes navegar, decláralo y no inventes noticias ni enlaces. No calcules odds. Devuelve exclusivamente JSON válido sin markdown, con las claves exactas del ejemplo; usa los códigos de los candidatos, y lineup null si no tienes evidencia suficiente. Cada fuente debe ser una URL https real. Las fechas deben ser ISO 8601 con zona cuando se conocen. No incluyas datos personales ni credenciales. '+JSON.stringify(share,null,2)+'\nESQUEMA (rellenar TODOS los códigos):\n'+JSON.stringify({schemaVersion:1,packetId:c.packetId,analyst:'Nombre y versión del modelo si conocida',researchStatus:'RESEARCHED o LIMITED',lineup:null,analysis:c.candidates.map(p=>({code:p.code,assessment:'Tesis individual y contraargumento',sources:[]})),counterargument:'Qué podría invalidar la selección',triggers:'Qué comprobar antes del bloqueo',},null,2)+'\nSi hay evidencia suficiente sustituye lineup:null por un objeto con las claves QB,RB1,RB2,WR1,WR2,TE,FLEX y códigos Pxx distintos. No presentes la disponibilidad como confirmada si no lo está.';
+  const share={schemaVersion:1,packetId:c.packetId,week:c.week,candidates:c.candidates,scoring:c.scoring};
+  return 'AUDITORIA INDEPENDIENTE MONEYBALL. No tienes la alineación actual ni los pronósticos de Moneyball. Investiga con fuentes verificables y fechadas; no uses una proyección como evidencia de salud. Usa los valores de scoring incluidos; null significa no verificado, no cero. Este resumen no certifica todas las reglas. Evalúa los siete slots QB/2RB/2WR/TE/FLEX RB-WR. No elijas BYE o IR. Analiza TODOS los candidatos, incluso excluidos, según talento, conversión, oportunidades premium, uso reciente, rival, salud y contexto. Si no puedes navegar, decláralo y no inventes noticias ni enlaces. No calcules odds. Devuelve exclusivamente JSON válido sin markdown, con las claves exactas del ejemplo; usa los códigos de los candidatos, y lineup null si no tienes evidencia suficiente. Cada fuente debe ser una URL https real. Las fechas deben ser ISO 8601 con zona cuando se conocen. No incluyas datos personales ni credenciales. '+JSON.stringify(share,null,2)+'\nESQUEMA (rellenar TODOS los códigos):\n'+JSON.stringify({schemaVersion:1,packetId:c.packetId,analyst:'Nombre y versión del modelo si conocida',researchStatus:'RESEARCHED o LIMITED',lineup:null,analysis:c.candidates.map(p=>({code:p.code,assessment:'Tesis individual y contraargumento',sources:[]})),counterargument:'Qué podría invalidar la selección',triggers:'Qué comprobar antes del bloqueo',},null,2)+'\nSi hay evidencia suficiente sustituye lineup:null por un objeto con las claves QB,RB1,RB2,WR1,WR2,TE,FLEX y códigos Pxx distintos. No presentes la disponibilidad como confirmada si no lo está.';
 }
 function mbccAuditValidate_(raw,c){
   mbccAssert_(typeof raw==='string'&&raw.length>0&&raw.length<=50000,'Respuesta vacía o superior a 50 KB.');
@@ -270,13 +271,16 @@ function mbccAuditFolder_(create){
 }
 function mbccAuditRecord_(raw,c,a,now){
   const review=mbccAuditValidate_(raw,c),id=mbccAuditHash_(review);
-  return {schemaVersion:1,auditId:id,savedAt:now,week:c.week,packetId:c.packetId,referenceVintage:c.referenceVintage,
-    rosterObservedAt:a.observedAt,candidates:c.candidates,review:review,
+  const rec={schemaVersion:1,auditId:id,savedAt:now,week:c.week,packetId:c.packetId,referenceVintage:c.referenceVintage,
+    rosterObservedAt:a.observedAt,candidates:c.candidates,scoring:c.scoring,review:review,
     claimsVerified:false,decisionAuthorized:false,externalTransferByApp:false};
+  return {...rec,recordHash:mbccAuditHash_(rec)};
 }
 function mbccAuditRead_(f){
   mbccAssert_(f.getSharingAccess()===DriveApp.Access.PRIVATE&&f.getEditors().length===0&&f.getViewers().length===0,'Archivo de comité no exclusivamente privado.');
   const rec=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  const {recordHash,...material}=rec;
+  mbccAssert_(recordHash===mbccAuditHash_(material)&&rec.packetId===mbccAuditHash_({schemaVersion:1,week:rec.week,referenceVintage:rec.referenceVintage,candidates:rec.candidates,scoring:rec.scoring})&&rec.review.packetId===rec.packetId,'Integridad del informe inválida.');
   mbccAssert_(rec.schemaVersion===1&&rec.claimsVerified===false&&rec.decisionAuthorized===false&&rec.externalTransferByApp===false&&
     rec.auditId===mbccAuditHash_(rec.review)&&f.getName()==='_MBCC_AUDIT_'+rec.auditId+'.json','Archivo de auditoría incompatible.');
   return rec;
