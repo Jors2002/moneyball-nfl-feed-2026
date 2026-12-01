@@ -279,3 +279,18 @@ const incomplete=ctx.mbstFull_({...fullA,specialTeams:{status:'SHADOW',byId:{k:m
 assert.equal(incomplete.status,'INCOMPLETE');
 assert(ctx.mbstFullHtml_(fullA).includes('scoring BRR completo'));
 console.log('CONTROL_CENTER_KDEF_OK: distance and PAT scoring, missing values, true zero and negative DST, temporal replay, adaptive weights and all known nine-slot selections');
+
+const kEventHistory=hist.filter(r=>r.position==='K').map(r=>({...r,event:{...r.event,fgPoints:5,patPoints:3}}));
+const eventK=ctx.mbstPredict_(kEventHistory,'K','k0','CHI',9);
+assert.equal(eventK.eventStatus,'FG_PAT_OPORTUNIDADES');
+assert(Number.isFinite(eventK.components.events));
+const pbpRows=[];for(let w=1;w<=8;w++)for(let i=0;i<6;i++)pbpRows.push({week:w,team:i===0?'PIT':'OTHER'+i,opponent:'BAL',sacks:i===0?4:2,interceptions:1});
+const eventCtx={status:'OBSERVED_PBP',rows:pbpRows,scoring:kRules};
+const dHist=hist.filter(r=>r.position==='DEF').map(r=>({...r,id:r.id==='d0'?'PIT':r.id}));
+const eventD=ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,eventCtx);
+assert.equal(eventD.eventStatus,'SACK_INT_PBP');
+assert(Number.isFinite(eventD.components.events));
+const futureCtx={...eventCtx,rows:[...pbpRows,{week:9,team:'PIT',opponent:'BAL',sacks:99,interceptions:99}]};
+assert.equal(ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,futureCtx).components.events,eventD.components.events);
+assert.equal(ctx.mbstPredict_(dHist,'DEF','PIT','BAL',9,{status:'MISSING'}).eventStatus,'EVENTOS_INSUFICIENTES_USA_RECIENTE');
+console.log('KDEF_EVENTS_OK: component forecasts use only previous weeks, missing PBP fallback explicit');
