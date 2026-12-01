@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import pandas as pd
 from moneyball8_cache import fetch
+from moneyball8_publication import producer_identity
 from moneyball8_roles import annotate_forecasts, stamp
 from moneyball8_role_data import prepare_histories,overlay_current
 
@@ -139,6 +140,9 @@ def main():
                     'targetScheduleVerified':True,'adjustment':'NOT_PROMOTED','validatedAvailabilityModel':False,
                     'observedZeroPolicy':'Explicit snap row plus positive participation in any phase required'}
     out['dataProvenance']=[snap_meta,games_meta]
+    out['producer']=producer_identity()
+    if out['producer'] != forecast.get('producer'):
+        raise ValueError('Role and forecast producer identity mismatch')
     validation_path=Path(__file__).parent/'data/_MONEYBALL8_ROLE_VALIDATION.json'
     if validation_path.exists():
         audit=json.loads(validation_path.read_text())

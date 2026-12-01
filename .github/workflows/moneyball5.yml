@@ -104,6 +104,7 @@ jobs:
             --output data/_MONEYBALL7_SCOUT_2026.json.gz
 
       - name: Calcular contexto DEF y K verificable (fuente opcional)
+        id: context
         continue-on-error: true
         run: |
           python moneyball7_context.py \
@@ -111,6 +112,7 @@ jobs:
             --output data/_MONEYBALL7_CONTEXT_2026.json.gz
 
       - name: Calibrar baseline histórico y registrar procedencia de lesiones 7.2
+        id: baseline
         continue-on-error: true
         run: |
           python moneyball72_projection.py \
@@ -118,7 +120,7 @@ jobs:
             --output data/_MONEYBALL72_PROJECTION_2026.json.gz
 
       - name: Generar pronóstico 8.0 con fuentes cacheadas y corte validado
-        continue-on-error: true
+        id: forecast
         run: |
           python moneyball8_pipeline.py \
             --source-gzip data/_MONEYBALL_FEED_2026.json.gz \
@@ -126,35 +128,62 @@ jobs:
             --pass-int-points -1
 
       - name: Detectar cambios de rol sin alterar proyección original
-        continue-on-error: true
+        id: role
         run: |
           python moneyball8_role_pipeline.py \
             --forecast data/_MONEYBALL8_FORECAST_2026.json.gz \
             --source-gzip data/_MONEYBALL_FEED_2026.json.gz \
             --output data/_MONEYBALL8_ROLE_2026.json.gz
 
+      - name: Verificar pareja Forecast/Role y producir recibo
+        id: receipt
+        env:
+          MB_CONTEXT_STATUS: ${{ steps.context.outcome }}
+          MB_BASELINE_STATUS: ${{ steps.baseline.outcome }}
+        run: python moneyball8_publication.py --data-dir data
+
       - name: Publicar feed comprimido
+        id: publish
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add data/_MONEYBALL_FEED_2026.json.gz data/_MONEYBALL7_SCOUT_2026.json.gz
-          if test -s data/_MONEYBALL7_CONTEXT_2026.json.gz; then
+          if [ "${{ steps.context.outcome }}" = success ] && test -s data/_MONEYBALL7_CONTEXT_2026.json.gz; then
             git add data/_MONEYBALL7_CONTEXT_2026.json.gz
           fi
-          if test -s data/_MONEYBALL72_PROJECTION_2026.json.gz; then
+          if [ "${{ steps.baseline.outcome }}" = success ] && test -s data/_MONEYBALL72_PROJECTION_2026.json.gz; then
             git add data/_MONEYBALL72_PROJECTION_2026.json.gz
           fi
 
-          if test -s data/_MONEYBALL8_FORECAST_2026.json.gz; then
-            git add data/_MONEYBALL8_FORECAST_2026.json.gz data/_MONEYBALL8_VALIDATION.json data/history/
-          fi
-          if test -s data/_MONEYBALL8_ROLE_2026.json.gz; then
-            git add data/_MONEYBALL8_ROLE_2026.json.gz data/role_history/
-          fi
+          git add data/_MONEYBALL8_FORECAST_2026.json.gz data/_MONEYBALL8_VALIDATION.json data/history/
+          git add data/_MONEYBALL8_ROLE_2026.json.gz data/role_history/ data/_MONEYBALL8_PUBLICATION.json
           if git diff --cached --quiet; then
             echo "No hay cambios para publicar."
           else
             git commit -m "Actualizar feed NFL 2026"
             git push
           fi
+ 
+      - name: Resumen de integridad de publicación
+        if: always()
+        env:
+          FORECAST: ${{ steps.forecast.outcome }}
+          ROLE: ${{ steps.role.outcome }}
+          RECEIPT: ${{ steps.receipt.outcome }}
+          PUBLISH: ${{ steps.publish.outcome }}
+          CONTEXT: ${{ steps.context.outcome }}
+          BASELINE: ${{ steps.baseline.outcome }}
+        run: |
+          {
+            echo '### Moneyball publication integrity'
+            echo "| Module | Outcome |"
+            echo "| --- | --- |"
+            echo "| Forecast (critical) | $FORECAST |"
+            echo "| Role (critical) | $ROLE |"
+            echo "| Receipt (critical) | $RECEIPT |"
+            echo "| Publish | $PUBLISH |"
+            echo "| Context (optional) | $CONTEXT |"
+            echo "| Baseline (optional) | $BASELINE |"
+          } >> "$GITHUB_STEP_SUMMARY"

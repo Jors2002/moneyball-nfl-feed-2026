@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 from moneyball8_cache import fetch
+from moneyball8_publication import producer_identity
 
 def validate_prediction(feed, season, through):
     if feed.get('schemaVersion') != 80 or feed.get('season') != season:
@@ -80,6 +81,7 @@ def main():
     feed['modelVersion']='8.0.0'
     feed['modelCodeSha256']=model_sha
     feed['predictionVintage']=fingerprint
+    feed['producer']=producer_identity()
     # All gates pass before replacing a published feed. A failed run retains it.
     with gzip.open(staging,'wt',encoding='utf-8') as f:
         json.dump(feed,f,ensure_ascii=False,allow_nan=False,separators=(',',':'))
