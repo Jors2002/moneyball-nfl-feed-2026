@@ -400,3 +400,12 @@ assert.equal(ctx.mbcc34Reference_(outA35,outA35.rows.find(p=>p.id==='a')).points
 assert(ctx.mbcc31Alerts_(outA35).includes('OUT'));
 assert.equal(ctx.mbcc34Status_(outA35,outA35.rows.find(p=>p.id==='a')).tone,'danger');
 console.log('SHARED_HEALTH35_OK: no injury label versus missing, Q/D/OUT/IR, expiry, integrity, prior risk and no absent selections');
+
+const recovering35=ctx.mbcc35Medical_(next35,'2');
+const dated35={status:'CONDITIONAL_GM_REVIEW',reviewedAt:'2026-12-02T18:00:00Z',healthEvidence:[{id:'2',kind:'CLEARED',reportedAt:'2026-12-02T17:00:00Z',source:'Synthetic official clearance'}]};
+assert.equal(ctx.mbcc35ApplyReport_(recovering35,dated35,'2').code,'CLEAR');
+assert.equal(ctx.mbcc35ApplyReport_(recovering35,{...dated35,healthEvidence:[{...dated35.healthEvidence[0],reportedAt:'2026-12-01T17:00:00Z'}]},'2').code,'RECOVERY');
+assert.equal(ctx.mbcc35ApplyReport_(ctx.mbcc35Medical_(snapshot35,'3'),{...dated35,healthEvidence:[{...dated35.healthEvidence[0],id:'3'}]},'3').blocked,true);
+assert.equal(ctx.mbcc35ApplyReport_(ctx.mbcc35Medical_(snapshot35,'2'),dated35,'2').code,'Q');
+assert.equal(ctx.mbcc35ApplyReport_(ctx.mbcc35Medical_(snapshot35,'1'),{...dated35,healthEvidence:[{...dated35.healthEvidence[0],id:'1',kind:'INJURY_DNP'}]},'1').code,'OTHER');
+console.log('SHARED_HEALTH_REPORT_OK: dated corroboration, no override of current Q/OUT, no stale clearance');
