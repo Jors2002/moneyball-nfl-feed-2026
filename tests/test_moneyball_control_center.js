@@ -181,7 +181,7 @@ assert(!ctx.mbccRefreshLink_(null).includes('href='));
 assert(ctx.mbccRefreshLink_('https://script.google.com/macros/s/test/dev').includes('target="_top"'));
 console.log('CONTROL_CENTER_REFRESH_OK: explicit top navigation, no iframe reload, URL gate and fallback');
 
-assert(suite.includes('v3.1.0'));
+assert(suite.includes('v3.2.0'));
 assert(suite.includes('id="mb31Player"'));
 assert(suite.includes('data-case="limited"'));
 assert(suite.includes('id="journalFilter"'));
@@ -220,3 +220,26 @@ assert(normal.central.totals.adaptive>=limited.central.totals.adaptive);
 assert(!out31.central.assignment.some(p=>p.id==='c'));
 assert.equal(ctx.mbcc31Scenario_(scenarioA,'','limited',ctx.mbccOptimizer_).status,'BLOQUEADO');
 console.log('CONTROL_CENTER_GM31_OK: dated private recommendation, expiry, roster and vintage mismatch, simple scenarios, no authorization');
+
+const desktop32=ctx.mbccSuiteHtml_({...b,gmReview:undefined},refreshUrl);
+assert(desktop32.includes('class="mb32-shell"'));
+assert(desktop32.includes('aria-label="Navegación principal"'));
+assert(desktop32.includes('data-page="home" aria-current="page"'));
+for(const id of ['home','lineup','scout','waivers','playoff','committee','journal','learning','market']){
+ assert(desktop32.includes('data-page="'+id+'"'));
+ assert(desktop32.includes('id="page-'+id+'"'));
+}
+assert(desktop32.includes('class="mb32-dashboard"'));
+assert(desktop32.includes('class="mb32-primary"'));
+assert(desktop32.includes('class="mb32-alerts"'));
+assert(desktop32.includes('class="mb32-watch"'));
+assert(desktop32.includes('@media(max-width:760px)'));
+assert(desktop32.includes('max-width:none;width:100%;min-width:0'));
+assert(desktop32.includes('target="_top">Actualizar'));
+const dashboard32=ctx.mbcc32Home_({...a31,gmReview:g31});
+assert(dashboard32.includes('Mi alineación recomendada'));
+assert(dashboard32.includes('Injury reported'));
+assert.equal((dashboard32.match(/class="mb31-person"/g)||[]).length,9);
+assert(dashboard32.includes('Jugadores a seguir'));
+assert(ctx.mbcc32Home_(a31).includes('Alineación actual de Sleeper'));
+console.log('CONTROL_CENTER_DESKTOP32_OK: full-width sidebar, all eight modules, responsive columns, nine player cards, GM gate and safe refresh');
