@@ -105,6 +105,8 @@ function mbccLoad_() {
   }catch(e){a.liveEvidence={status:'UNVERIFIED',reason:e.message,events:[]};}
   try{a.lateSwap=mbccLoadLate_(a,radar,v.data,s.data,c,healthBeforeLive);}
   catch(e){a.lateSwap={status:'BLOQUEADO',reason:e.message};}
+  try{a.automationNotices=mbccReadAutomationNotices_(c,v.data.season,a.week,Date.now());}
+  catch(e){a.automationNotices={status:'UNVERIFIED',notices:[]};}
   return a;
 }
 function probarControlCenter() {
@@ -436,7 +438,7 @@ function mbccSuiteHtml_(a,refreshUrl){
   ':root{color-scheme:dark;--bg:#0a111c;--card:#141e2b;--line:#293848;--muted:#a8b7c9;--green:#45d3a3}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4fb;font:15px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}h1{font-size:28px;letter-spacing:-1px;margin:2px 0}h2{font-size:20px;margin:0 0 12px}h3{font-size:16px;margin:16px 0 8px}p{line-height:1.55;margin:8px 0}small,.muted{color:var(--muted)}button,select,input,textarea{font:inherit;color:inherit;background:#1d2b3b;border:1px solid #35485c;border-radius:8px;padding:10px}button{cursor:pointer}a.mb-refresh{display:inline-block;text-decoration:none;color:inherit;background:#1d2b3b;border:1px solid #35485c;border-radius:8px;padding:10px}a.mb-refresh:hover{border-color:var(--green)}button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled){border-color:var(--green)}button:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:3px}a{color:var(--green)}section,.mb-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:18px;margin:12px 0}.mb-tag{font-size:11px;color:var(--green);font-weight:700;letter-spacing:2px}.mb-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.mb-metric{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.mb-metric strong{display:block;font-size:25px;margin-top:6px}.mb-metric small{font-size:12px}.mb-alert{border-left:3px solid #d8a95b;background:#221f24;padding:12px 15px;margin:12px 0;border-radius:8px;color:#eed8b5}.mb-bar-row{display:grid;grid-template-columns:1fr auto;gap:6px;margin-top:14px}.mb-bar-row b{font-variant-numeric:tabular-nums}.mb-track{grid-column:1/-1;height:9px;background:#283545;border-radius:9px;overflow:hidden}.mb-track i{display:block;height:100%;background:var(--green);border-radius:9px}.mb-nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.mb-tile{padding:18px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:13px;min-height:110px}.mb-tile span{color:var(--green);font-size:25px;display:block}.mb-tile strong{display:block;font-size:17px;margin:6px 0}.mb-tile small{display:block;font-size:12px}.mb-player{display:grid;grid-template-columns:60px 1fr auto;gap:10px;border-bottom:1px solid var(--line);padding:10px 0}.mb-player span{color:var(--muted)}.mb-player b,.number{color:var(--green)}.mb-own{background:#17352e}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid var(--line)}th{font-size:11px;color:var(--muted);text-transform:uppercase}td small{display:block}.slot{font-size:11px;color:var(--muted)}.compare{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.mb-source{white-space:pre-wrap;overflow-wrap:anywhere;max-height:500px;overflow:auto;color:#d8e2ee;font:13px/1.6 system-ui}.mb-back{margin-bottom:12px}.mb-page[hidden]{display:none!important}summary{cursor:pointer;margin:12px 0}footer{color:var(--muted);font-size:12px;padding:15px 0}textarea{max-width:100%}.mb-tile small,.mb-player span{font-size:12px}@media(max-width:600px){main{padding:13px}.mb-stats{grid-template-columns:repeat(2,1fr)}.mb-tile{padding:13px;min-height:96px}.mb-tile strong{font-size:15px}section,.mb-card{padding:13px}h1{font-size:24px}}'+
   mbccUxCss_()+mbcc31Css_()+mbcc32Css_()+mbcc34Css_()+mbcc35Css_()+'</style></head><body><div class="mb32-shell">'+mbcc32Nav_(nav,a.version)+'<main id="mb32-main"><header><div><div class="mb-tag">FOOTBALL INTELLIGENCE</div><h1>MONEYBALL OMEGA</h1><small>Control Center · v'+esc(a.version)+' · Radar '+esc(a.observedAt)+' UTC</small></div><div><button data-page="home">Inicio</button> '+mbccRefreshLink_(refreshUrl)+'</div></header>'+
   '<div class="mb-page" id="page-home"><div class="mb-stats">'+stats+'</div>'+uxHome+'<div class="mb32-secondary"><details class="mb-source-details"><summary>Estado de los datos</summary><div class="mb-alert"><b>'+esc(active?'Datos disponibles · decisiones condicionadas':'Revisión necesaria')+'</b><p>'+esc(notices.join(' '))+'</p><small>Radar: '+esc(a.observedAt)+' · Modelo: '+esc(a.generatedAt)+' (UTC)</small></div></details><details class="mb-source-details"><summary>Inteligencia predictiva · ver gráficas</summary><section><p class="muted">Modelo adaptativo · S'+esc(a.week)+' · Puntos estadísticos condicionales</p>'+(bars||'<p>Sin referencias vigentes.</p>')+'</section></details><details class="mb-source-details"><summary>Ver alineación actual de Sleeper</summary><section>'+strows+'<p><button data-page="lineup">Ver análisis de alineación</button></p></section></details></div></div>'+
-  '<div class="mb-page" id="page-lineup" hidden><button class="mb-back" data-page="home">← Inicio</button><h2>Tu alineación</h2><p class="muted">Compara tu equipo actual con las alternativas del modelo. Tú decides cuándo hacer un cambio.</p>'+mbccLateHtml_(a)+uxLineup+'<details class="mb-source-details"><summary>Herramientas avanzadas y datos completos</summary>'+lineup+'</details></div>'+
+  '<div class="mb-page" id="page-lineup" hidden><button class="mb-back" data-page="home">← Inicio</button><h2>Tu alineación</h2><p class="muted">Compara tu equipo actual con las alternativas del modelo. Tú decides cuándo hacer un cambio.</p>'+mbccLateHtml_(a)+mbccAutomationHtml_(a.automationNotices)+uxLineup+'<details class="mb-source-details"><summary>Herramientas avanzadas y datos completos</summary>'+lineup+'</details></div>'+
   '<div class="mb-page" id="page-scout" hidden><button data-page="home">← Inicio</button><section><h2>Estado del roster</h2>'+uxScout+'<details class="mb-source-details"><summary>Fuentes y notas de scouting</summary><p>'+esc(notices.join(' '))+'</p><p>Estado médico: '+esc(s.injuryStatus||'No verificado')+'. Los documentos son fotografías fechadas.</p>'+sourcePanel('scout','Scout y estadísticas')+sourcePanel('usage','Utilización, calendario y riesgos')+sourcePanel('changes','Cambios recientes')+'</details></section></div>'+
   '<div class="mb-page" id="page-learning" hidden><button data-page="home">← Inicio</button>'+mbcc34Accuracy_(a)+'<section><h2>Aprendizaje del modelo</h2><p>Error medio en puntos: menor es mejor. Comparación histórica cronológica, no prueba de superioridad futura.</p><button data-learn="learning">Consultar resultados</button><div id="learn-learning"></div></section></div>'+
   '<div class="mb-page" id="page-playoff" hidden><button data-page="home">← Inicio</button><section><h2>Camino a playoffs</h2>'+uxPlayoff+'<p>Inicio S'+esc(s.playoffStart)+' · '+esc(s.playoffTeams)+' equipos · Orden estimado por récord y PF, no bracket oficial.</p><div class="scroll"><table><thead><tr><th>#</th><th>Equipo</th><th>Récord</th><th>PF</th><th>PA</th></tr></thead><tbody>'+stand+'</tbody></table></div>'+sourcePanel('state','Estado y calendario de liga')+'<p>No se calculan probabilidades sin un modelo calibrado y bracket verificado.</p></section></div>'+
@@ -893,7 +895,7 @@ function mbccLateInputs_(league, rosters, matchups, sleeperGames, csv, season, w
       key(g.home,g.away) === key(r[ix.home_team],r[ix.away_team])))};
 }
 
-function mbccLateSolve_(rows) {
+function mbccLateSolve_(rows, keepDefense=false) {
   const slots = ['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX','K','DEF'];
   const eligible = ['QB','RB','RB','WR','WR','TE','RB/WR','K','DEF'];
   const allowed = (p,i) => eligible[i].split('/').includes(p.position);
@@ -903,7 +905,7 @@ function mbccLateSolve_(rows) {
   if (current.some(p => !p) || new Set(rows.map(p => p.id)).size !== rows.length) return out;
   // Keep started and uncertain starter slots intact. A missing clock on one
   // player does not stop legal swaps in unrelated positions.
-  const fixed = current.map((p,i) => p.evidenceUnresolved || p.lock !== 'OPEN' && p.lock !== 'BYE' ||
+  const fixed = current.map((p,i) => (keepDefense && p.slot === 'DEF' && !p.absent && p.lock !== 'BYE') || p.evidenceUnresolved || p.lock !== 'OPEN' && p.lock !== 'BYE' ||
     (!p.absent && p.lock === 'OPEN' && (!Number.isFinite(p.reference) || !allowed(p,i))));
   const fixedIds = new Set(current.filter((_,i) => fixed[i]).map(p => p.id));
   const candidates = rows.filter(p => p.lock === 'OPEN' && !p.absent && !p.reserve && !p.evidenceUnresolved &&
@@ -996,23 +998,37 @@ function mbccLoadLate_(a, radar, view, shadow, config, healthBeforeLive={}) {
       evidenceUnresolved:p.medical?.evidenceUnresolved === true,
       risk:Boolean(p.medical?.workloadLimited || !['CLEAR','AVAILABLE'].includes(p.medical?.code))};
   });
-  const result = mbccLateSolve_(rows);
-  const change = mbccLiveChange_(rows,healthBeforeLive,result);
+  const result = mbccLateDefenseGuard_(rows);
+  const change = mbccLiveChange_(rows,healthBeforeLive,result,true);
   const future = rows.filter(p => p.lock === 'OPEN').map(p => p.kickoff);
   return {...result, observedAt:snapshot.observedAt, ownPoints:snapshot.ownPoints, opponentPoints:snapshot.opponentPoints,
     sources:urls, projectionVintage:a.sourceVintage, nextDeadline:future.length ? Math.min(...future) : null,
     locks:rows.filter(p => p.lock !== 'OPEN').map(p => ({name:p.name,slot:p.slot,state:p.lock})),
     scoringReconciled:false, winProbability:null,change,evidenceStatus:a.liveEvidence?.status || 'NOT_CONFIGURED'};
 }
-function mbccLiveChange_(rows, before, after) {
+function mbccLateDefenseGuard_(rows) {
+  const mathematical = mbccLateSolve_(rows);
+  const guarded = mbccLateSolve_(rows,true);
+  const current = rows.find(row => row.slot === 'DEF');
+  const alternative = mathematical.best?.assignment.find(row => row.slot === 'DEF');
+  const result = (current?.absent || current?.lock === 'BYE') ? mathematical : guarded;
+  if (alternative && current && alternative.id !== current.id && result === guarded) {
+    result.defenseReview = {baseline:current.name,candidate:alternative.name,
+      reason:'GM-DEF-001: faltan tres partidos DEF conciliados por eventos, evidencia reciente y ventaja ante el escenario adverso.',
+      status:'CONDITIONED',recommendationAllowed:false};
+  }
+  return result;
+}
+function mbccLiveChange_(rows, before, after, keepDefense=false) {
   const affected = rows.filter(row => before[row.id] && (row.medical?.live || row.evidenceUnresolved));
   if (!affected.length) return null;
-  const earlier = mbccLateSolve_(rows.map(row => {
+  const priorRows = rows.map(row => {
     const medical = before[row.id];
     return medical ? {...row,absent:medical.blocked === true,
       evidenceUnresolved:medical.evidenceUnresolved === true,
       risk:Boolean(medical.workloadLimited || !['CLEAR','AVAILABLE'].includes(medical.code))} : row;
-  }));
+  });
+  const earlier = keepDefense ? mbccLateDefenseGuard_(priorRows) : mbccLateSolve_(priorRows);
   const previous = earlier.best?.pending ?? null;
   const updated = after.best?.pending ?? null;
   return {before:earlier.best?.assignment ?? null, after:after.best?.assignment ?? null,
@@ -1037,6 +1053,8 @@ function mbccLateHtml_(a) {
     '. Puntos observados de titulares bloqueados: '+points(r.lockedPoints)+'.</p><p>'+lineup(r.best)+
     '</p><p>Referencias pendientes: '+points(r.best.pending)+' · Actual: '+points(r.current)+' · Diferencia: '+points(r.delta)+
     ' · Siguiente kickoff del roster: '+esc(clock(r.nextDeadline))+' MTY.</p>'+
+    (r.defenseReview ? '<p>DEF actual: '+esc(r.defenseReview.baseline)+' · alternativa condicionada: '+
+      esc(r.defenseReview.candidate)+'. '+esc(r.defenseReview.reason)+'</p>' : '')+
     (r.missing.length ? '<p>Por verificar: '+esc(r.missing.join(', '))+'.</p>' : '')+
     r.planB.map(p => '<p>'+esc(p.starter)+': '+esc(p.backup || 'sin suplente equivalente que conserve el horario')+'</p>').join('')+
     a.rows.filter(p => p.medical?.live).map(p => {
@@ -1107,4 +1125,83 @@ function probarInteligenciaEnVivo() {
   const r = a.lateSwap;
   console.log('MB LIVE | S'+a.week+' | '+(a.liveEvidence?.status || 'UNVERIFIED')+
     ' | '+(r?.status || 'BLOQUEADO')+' | '+(r?.count || 0)+' asignaciones');
+}
+
+/** Optional owner-only transport for alerts from existing automation jobs. */
+function mbccVerifyAutomationNotice_(file, season, week, now) {
+  const match = /^_MBCC_NOTICE_([a-f0-9]{64})\.json$/.exec(file.getName());
+  if (!match || file.getSize() > 32768 || file.getSharingAccess() !== DriveApp.Access.PRIVATE ||
+      file.getEditors().length || file.getViewers().length) throw Error('Recibo privado de automatización inválido.');
+  const {payload,sha256} = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
+  if (typeof payload !== 'string' || sha256 !== match[1] ||
+      mbccHash_(Utilities.newBlob(payload).getBytes()) !== sha256) throw Error('Hash de recibo inválido.');
+  const record = JSON.parse(payload);
+  if (record.schemaVersion !== 1 || record.channel !== 'AUTOMATION_REVIEW' ||
+      record.review_only !== true || !['RADAR_MONEYBALL','MONEYBALL_PREKICKOFF'].includes(record.producer) ||
+      !Array.isArray(record.claims) || !record.claims.length || record.claims.length > 20)
+    throw Error('Formato de automatización incompatible.');
+  if (record.season !== season || record.week !== week) return [];
+  const dateWithZone = value => typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
+  const created = dateWithZone(record.created_at);
+  if (!Number.isFinite(created) || created > now) throw Error('Fecha de aviso inválida.');
+  if (now-created > 86400000) return [];
+  return record.claims.map(claim => {
+    const {kind,player_id,summary,source_url,event_at,published_at,observed_at} = claim;
+    const [event,published,observed] = [event_at,published_at,observed_at].map(dateWithZone);
+    if (!['HEALTH','LINEUP','WAIVERS','CALENDAR','ROLE'].includes(kind) ||
+        typeof player_id !== 'string' || !/^[A-Z0-9]{1,12}$/.test(player_id) ||
+        typeof summary !== 'string' || !summary.trim() || summary.length > 320 ||
+        typeof source_url !== 'string' || !/^https:\/\/[a-z0-9.-]+(?:\/[^\s?#]*)?$/i.test(source_url) ||
+        ![event,published,observed].every(Number.isFinite) ||
+        !(event <= published && published <= observed && observed <= created))
+      throw Error('Evidencia del aviso inválida.');
+    return {kind,player_id,summary,source_url,event_at,published_at,observed_at,
+            producer:record.producer,status:'REVIEW_ONLY'};
+  });
+}
+
+function mbccReadAutomationNotices_(config, season, week, now) {
+  if (!config.automationInboxFolderId) return {status:'NOT_CONFIGURED',notices:[]};
+  const folder = DriveApp.getFolderById(config.automationInboxFolderId);
+  if (folder.getSharingAccess() !== DriveApp.Access.PRIVATE ||
+      folder.getEditors().length || folder.getViewers().length)
+    throw Error('La bandeja de automatización debe ser privada.');
+  const files = folder.getFiles();
+  const notices = new Map();
+  let count = 0, rejected = 0;
+  while (files.hasNext()) {
+    if (++count > 50) return {status:'CAPACITY_REVIEW',notices:[],rejected};
+    const file = files.next();
+    if (!file.getName().startsWith('_MBCC_NOTICE_')) continue;
+    try {
+      for (const claim of mbccVerifyAutomationNotice_(file,season,week,now)) {
+        // Repeated publications of the same event do not multiply its weight.
+        const key = [claim.kind,claim.player_id,Date.parse(claim.event_at),claim.summary.toLowerCase()].join('|');
+        const previous = notices.get(key);
+        if (!previous || Date.parse(claim.observed_at) > Date.parse(previous.observed_at))
+          notices.set(key,claim);
+      }
+    } catch(e) { rejected++; }
+  }
+  return {status:rejected?'PARTIAL':'CURRENT',rejected,notices:Array.from(notices.values())
+    .sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,20)};
+}
+
+function mbccAutomationHtml_(inbox) {
+  if (!inbox || inbox.status === 'NOT_CONFIGURED') return '';
+  const esc = mbccEsc_;
+  return '<details><summary>Avisos de automatización para revisar</summary><p>Estado '+esc(inbox.status)+
+    ' · '+inbox.notices.length+' avisos</p>'+inbox.notices.map(n=>
+    '<p>'+esc(n.summary)+' · '+esc(n.observed_at)+' · <a href="'+esc(n.source_url)+
+    '" target="_blank" rel="noopener noreferrer">Fuente declarada</a></p>').join('')+'</details>';
+}
+
+function probarBandejaAutomatizaciones() {
+  mbccOwner_();
+  const config = mbccConfig_();
+  const radar = JSON.parse(DriveApp.getFileById(config.radarFileId).getBlob().getDataAsString('UTF-8'));
+  const season = Number(radar.season || mbccFetch_('learning/decision_view.json').data.season);
+  const result = mbccReadAutomationNotices_(config,season,radar.week,Date.now());
+  console.log('MB NOTICE INBOX | S'+radar.week+' | '+result.status+' | '+result.notices.length+' | REVIEW_ONLY');
 }
