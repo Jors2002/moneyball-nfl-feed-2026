@@ -538,3 +538,57 @@ console.log('SHARED_HEALTH_REPORT_OK: dated corroboration, no override of curren
   assert.equal(p.reference,50);
   console.log('CONTROL_CENTER_OFFICIAL_IMPACT_OK: compares the same slot locks before and after the official update.');
 }
+
+{
+  const now = Date.parse('2026-12-02T04:00:00Z');
+  const e={kind:'HEALTH',player_id:'42',summary:'<b>Reporte secundario</b>',
+    source_url:'https://example.invalid/report',event_at:'2026-12-01T20:00:00Z',
+    published_at:'2026-12-01T21:00:00Z',observed_at:'2026-12-01T22:00:00Z',value:'OUT'};
+  const packet={schemaVersion:1,channel:'AUTOMATION_REVIEW',producer:'RADAR_MONEYBALL',season:2026,week:13,
+    created_at:'2026-12-01T23:00:00Z',review_only:true,claims:[e]};
+  function file(record, {hashMismatch=false,share='PRIVATE'}={}) {
+    const payload = JSON.stringify(record);
+    const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
+    const text = JSON.stringify({payload:hashMismatch?payload+' ':payload,sha256});
+    return {getName:()=>('_MBCC_NOTICE_'+sha256+'.json'),getSize:()=>Buffer.byteLength(text),
+      getSharingAccess:()=>share,getEditors:()=>[],getViewers:()=>[],
+      getBlob:()=>({getDataAsString:()=>text})};
+  }
+  const current=file(packet), repeat=file({...packet,producer:'MONEYBALL_PREKICKOFF'}),
+    corrupt=file(packet,{hashMismatch:true}), shared=file(packet,{share:'PUBLIC'});
+  const it=()=>{let i=0,rows=[current,repeat,corrupt,shared];return {hasNext:()=>i<rows.length,next:()=>rows[i++]};};
+  ctx.DriveApp={Access:{PRIVATE:'PRIVATE'},getFolderById:()=>({getSharingAccess:()=>'PRIVATE',
+    getEditors:()=>[],getViewers:()=>[],getFiles:it})};
+  const res=ctx.mbccReadAutomationNotices_({automationInboxFolderId:'fake'},2026,13,now);
+  assert.equal(res.notices.length,1);
+  assert.equal(res.rejected,2);
+  assert.equal(res.notices[0].status,'REVIEW_ONLY');
+  assert.equal(res.notices[0].value,undefined);
+  assert(!ctx.mbccAutomationHtml_(res).includes('<b>Reporte secundario</b>'));
+  assert(ctx.mbccAutomationHtml_(res).includes('&lt;b&gt;'));
+  assert.equal(ctx.mbccVerifyAutomationNotice_(current,2026,14,now).length,0);
+  assert.equal(ctx.mbccVerifyAutomationNotice_(current,2026,13,now+100000000).length,0);
+  assert.throws(()=>ctx.mbccVerifyAutomationNotice_(file({...packet,review_only:false}),2026,13,now),/Formato/);
+  console.log('CONTROL_CENTER_AUTOMATION_INBOX_OK: owner-only readback, integrity, deduplication, stale handling, escaped display and separation from medical eligibility.');
+}
+
+{
+  const rows=fixture.rows.map(r=>({...r,lock:r.id==='bye'?'BYE':'OPEN',kickoff:100,reference:r.adaptive??3}));
+  const current=rows.find(p=>p.slot==='DEF');
+  current.name='Pittsburgh';
+  current.reference=5;
+  const candidate=rows.find(p=>p.position==='DEF' && p.slot==='BANCA');
+  candidate.name='New England';
+  candidate.reference=10;
+  const favorable=ctx.mbccLateSolve_(rows);
+  assert.equal(favorable.best.assignment.find(x=>x.slot==='DEF').id,candidate.id);
+  const guarded=ctx.mbccLateDefenseGuard_(rows);
+  assert.equal(guarded.best.assignment.find(x=>x.slot==='DEF').id,current.id);
+  assert.equal(guarded.defenseReview.recommendationAllowed,false);
+  assert.match(guarded.defenseReview.reason,/GM-DEF-001/);
+  current.lock='BYE';
+  const emergency=ctx.mbccLateDefenseGuard_(rows);
+  assert.equal(emergency.best.assignment.find(x=>x.slot==='DEF').id,candidate.id);
+  assert.equal(emergency.authorization,false);
+  console.log('CONTROL_CENTER_GM_DEF_001_OK: projected gain stays conditional with unresolved scoring, a verified bye leaves a legal contingency.');
+}

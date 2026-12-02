@@ -69,3 +69,26 @@ def test_source_failure_preserves_previous_and_rumors_cannot_drive_projection():
 def test_corrupted_archive_is_rejected():
     with pytest.raises(ValueError,match="LEDGER_HASH_MISMATCH"):
         decode({"payload":"{}","sha256":"0"*64})
+
+
+def test_automation_notice_isolated_from_official_medical_state():
+    from copy import deepcopy
+    from moneyball_live_intelligence import freeze_automation_notice
+
+    report = {"producer":"RADAR_MONEYBALL","season":2026,"week":13,
+              "created_at":"2026-12-01T18:00:00Z",
+              "claims":[{"kind":"HEALTH","player_id":"42","summary":"Aún por verificar",
+                         "source_url":"https://example.invalid/team/report",
+                         "event_at":"2026-12-01T15:00:00Z","published_at":"2026-12-01T16:00:00Z",
+                         "observed_at":"2026-12-01T17:00:00Z","official":True,"state":"OUT"}]}
+    body = decode(freeze_automation_notice(report,clock=lambda:AT))
+    assert body['review_only'] is True
+    assert 'official' not in body['claims'][0] and 'state' not in body['claims'][0]
+    alternative = deepcopy(report)
+    alternative['claims'][0]['source_url'] += '?secret=value'
+    with pytest.raises(ValueError,match="URL"):
+        freeze_automation_notice(alternative,clock=lambda:AT)
+    alternative = deepcopy(report)
+    alternative['claims'][0]['observed_at'] = '2026-12-01T15:00:00Z'
+    with pytest.raises(ValueError,match="CHRONOLOGY"):
+        freeze_automation_notice(alternative,clock=lambda:AT)
