@@ -29,3 +29,26 @@ BRR usa WRRB_FLEX, best_ball=0 y max_subs=0 en la captura pública consultada. U
 5. Para revertir, restaura los dos archivos anteriores y el ID de evidencia previo. Señala el deployment a la versión previa y vuelve a verificar el log y la carga del dashboard.
 
 El productor local se probó con datos públicos reales de S13. El canal automático desde las dos automatizaciones de ChatGPT aún requiere un mecanismo de entrega autorizado y comprobado. La integración disponible recibe un archivo privado con hash verificado. La evidencia no cubierta, la conciliación completa de scoring y los resultados calibrados siguen pendientes.
+
+## Cotejo privado de scoring, cruces y proveedores
+
+**Alineación → Late swap → Impacto de reportes oficiales en la alineación** muestra la combinación anterior y la reoptimizada con el mismo marcador y los mismos bloqueos. Muestra las referencias restantes y el costo en puntos del cambio de elegibilidad si ambos totales están disponibles. La captura oficial puede cambiar quién entra en la combinación. El ajuste numérico a la proyección se conserva vacío mientras falte validación fuera de muestra.
+
+Para reproducir insumos privados, ejecuta:
+
+    python moneyball_live_replay.py --bundle /ruta/privada/insumos.json --output /ruta/privada/replay.json
+
+El archivo recibe un objeto con mode, input y source_refs. El log esperado comienza con **MB REPLAY | modalidad | hash**. Formatos:
+
+| Modalidad | Campos de input | Resultado |
+| --- | --- | --- |
+| scoring | scoring con reglas Sleeper, rows con key, position, stats y observed | Componentes, faltantes y diferencia contra el resultado observado |
+| matchup | players, current, scenarios, own_observed, rival_observed, rival_remaining, locked_remaining, locked_slots y locked_bench_ids | Nueve puestos, margen por escenario, mejora de puntos frente al lineup actual y alternativa adversa |
+| playoffs | league, rosters, bracket, nfl, regular_schedule por semana y scenarios por semana e ID de roster | Récord, PF, PA, seis puestos, byes y ruta S13–17 por escenario |
+| market | market, incumbent, results, expected_scoring y roster opcional | Errores pareados, WIS y cobertura si existen intervalos comparables, regret y puntos del lineup |
+
+Para matchup, conservative y favorable son mapas de puntos restantes por jugador. central toma las referencias de players. rival_remaining incluye los tres escenarios. locked_remaining detalla los puntos restantes de cada titular que ya se bloqueó en cada escenario. Un partido finalizado tiene resto explícito de 0. Durante un partido, conserva el marcador acumulado y aporta un resto por escenario. El informe deja las probabilidades vacías. Para playoffs, usa capturas públicas cotejadas con el estado de la liga. Un empate total de récord, PF y PA que afecta los seis puestos deja abierto el desempate. Un marcador igual en playoffs favorece al puesto más alto. [Desempates de Sleeper](https://support.sleeper.com/en/articles/4238872-can-i-set-tiebreakers).
+
+Para mercado, congela cada pronóstico con freeze_market de moneyball8_market_benchmark.py, que exige receipt de fuente, permiso de conservación, scoring completo y captura anterior al kickoff. Entrega los dos objetos devueltos al replay. Si se va a evaluar la decisión de alineación, ambas capturas deben incluir roster_sha256 calculado con moneyball_live_events.digest antes del inicio. Los archivos y permisos de proveedores con suscripción deben permanecer en poder del propietario. Un resultado parcial o scoring distinto bloquea la comparación. El módulo de mercado preexistente del dashboard conserva sus capturas exploratorias, que no cuentan como fuente verificada para esta evaluación.
+
+La validación con insumos reales de BRR produjo coincidencia de subtotales en 295 filas de S9 y S12. Los contadores omitidos mantienen la conciliación incompleta. Las pruebas de playoffs usaron reglas, tabla y cruces de Sleeper y tres marcadores explícitos de sensibilidad. Falta una fuente pregame externa autorizada y comparable para una prueba real de mercado. La evaluación emparejada se validó con datos sintéticos.

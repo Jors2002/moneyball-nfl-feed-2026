@@ -523,3 +523,18 @@ console.log('SHARED_HEALTH_REPORT_OK: dated corroboration, no override of curren
   assert.throws(()=>load(l,{...roster,starters:['other']}),/cambiaron/);
   console.log('CONTROL_CENTER_LATE_INPUTS_OK: corroborates dates and opponents, locks with timezone, preserves zeros, refuses unverified AutoSubs and roster drift.');
 }
+
+{
+  const p={id:'sample',name:'Alternative',position:'RB',slot:'BANCA',lock:'OPEN',kickoff:100,
+    reference:50,absent:true,medical:{blocked:true,label:'OUT',live:{id:'event',sourceUrl:'https://www.chiefs.com/news/report'}}};
+  const rows=fixture.rows.map(r=>({...r,lock:r.id==='bye'?'BYE':'OPEN',kickoff:100,reference:r.adaptive??3}));
+  rows.push(p);
+  const result=ctx.mbccLateSolve_(rows);
+  const change=ctx.mbccLiveChange_(rows,{sample:{code:'CLEAR',label:'Clear',blocked:false}},result);
+  assert(change.before.some(row=>row.id==='sample'));
+  assert(!change.after.some(row=>row.id==='sample'));
+  assert(change.pendingDelta<0);
+  assert.equal(change.referenceAdjustment,null);
+  assert.equal(p.reference,50);
+  console.log('CONTROL_CENTER_OFFICIAL_IMPACT_OK: compares the same slot locks before and after the official update.');
+}

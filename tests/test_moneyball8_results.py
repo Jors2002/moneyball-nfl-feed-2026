@@ -82,3 +82,32 @@ def test_scoring_unknown_configuration_cannot_validate_zero(settings):
 
 def test_observed_zero_with_real_rules_remains_valid():
     assert score_components({"rec":1},{"rec":0},0)["status"]=="MATCH"
+
+
+def test_brr_white_fumble_and_pittsburgh_turnovers():
+    from moneyball8_results import reconcile_position
+
+    rules = {'rec':1,'rec_yd':.1,'rush_yd':.1,'fum_lost':-2,
+             'sack':1,'int':2,'fum_rec':2,'def_td':6,'pts_allow_1_6':7}
+    white = {'rec':2,'rec_yd':41,'rush_yd':28,'fum_lost':1,'pts_ppr':500}
+    result = reconcile_position(rules,'RB',white,6.9)
+    assert result['status'] == 'MATCH'
+    assert result['known_contributions']['fum_lost'] == -2
+    dst = {'sack':3,'int':2,'fum_rec':1,'def_td':2,'pts_allow':3}
+    assert reconcile_position(rules,'DEF',dst,28)['calculated'] == 28
+    assert reconcile_position(rules,'DEF',dst,27)['delta'] == 1
+    assert reconcile_position(rules,'DEF',{**dst,'pts_allow_1_6':0},28)['source_conflicts']
+
+
+def test_brr_sparse_counter_and_unknown_bonus_never_settle():
+    from moneyball8_results import reconcile_position
+
+    stats = {'sack':3,'pts_allow':3}
+    result = reconcile_position({'sack':1,'ff':1,'pts_allow_1_6':7},'DEF',stats,10)
+    assert result['status'] == 'INCOMPLETE'
+    assert result['known_subtotal'] == 10
+    assert result['unexplained_balance'] == 0
+    assert result['missing'] == ['ff']
+    result = reconcile_position({'sack':1,'custom_combo_bonus':5},'DEF',stats,3)
+    assert result['status'] == 'INCOMPLETE'
+    assert result['unsupported_rules'] == ['custom_combo_bonus']

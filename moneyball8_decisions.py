@@ -280,3 +280,80 @@ def compare_lineup_scenarios(players, scenarios, locked_slots=None, locked_bench
                          "cannot_fit_complete_lineup": no_complete_lineup},
             "authorization": False, "championship_probability": None,
             "interpretation": "Fixed-lineup scenarios; maximin and minimax regret are sensitivity criteria, not probabilities or medical clearance. Recheck exact slots and late swaps before kickoff."}
+
+
+def compare_live_matchup(players, current, scenarios, *, own_observed, rival_observed,
+                         rival_remaining, locked_remaining, locked_slots=None,
+                         locked_bench_ids=()):
+    """Compare legal lineups against the same rival and joint scenarios.
+
+    Player projections and scenario entries represent points remaining.
+    A started player's archived pregame forecast must not be used as their
+    remaining score. Callers supply an explicit remainder per locked player
+    (e.g. zero after a final) and include their observed points in the base.
+    """
+    players = [dict(player) for player in players]
+    names = {"central", *scenarios}
+    locks = {slot: str(pid) for slot, pid in (locked_slots or {}).items()}
+    if not all(_number(x) for x in (own_observed, rival_observed)):
+        raise ValueError("Both observed matchup scores are required")
+    if set(rival_remaining) != names or not all(_number(x) for x in rival_remaining.values()):
+        raise ValueError("Rival remainder is required for each joint scenario")
+    if set(locked_remaining) != names or any(
+        set(points) != set(locks.values()) or not all(_number(x) for x in points.values())
+        for points in locked_remaining.values()
+    ):
+        raise ValueError("Each locked starter needs an explicit live remainder")
+    if set(current) != set(SLOTS):
+        raise ValueError("Current lineup must name all nine slots")
+    if any(str(current[slot]) != pid for slot, pid in locks.items()):
+        raise ValueError("Current lineup disagrees with verified locks")
+    records = {str(player["id"]): player for player in players}
+    occupied = [str(pid) for pid in current.values() if pid not in (None, "0")]
+    if len(occupied) != len(set(occupied)) or set(occupied) - records.keys():
+        raise ValueError("Current lineup has inconsistent player identities")
+    for slot, allowed in zip(SLOTS, ELIGIBLE):
+        pid = current[slot]
+        if pid not in (None, "0") and not {
+            "DEF" if p == "DST" else p for p in records[str(pid)]["positions"]
+        } & allowed:
+            raise ValueError("Current lineup has an illegal slot")
+
+    for pid, value in locked_remaining["central"].items():
+        if pid not in records:
+            raise ValueError("Locked starter missing from roster")
+        records[pid].update(projection=value, available=True, bye=False, reserve=False,
+                            roleDecisionAllowed=True)
+    scored_scenarios = {
+        name: {**values, **locked_remaining[name]} for name, values in scenarios.items()
+    }
+    comparison = compare_lineup_scenarios(players, scored_scenarios, locks, locked_bench_ids)
+    def margins(totals):
+        return {
+            name: round(own_observed + score - rival_observed - rival_remaining[name], 6)
+            if score is not None else None for name, score in totals.items()
+        }
+    by_id = {str(p["id"]): p.get("projection") for p in players}
+    current_row = next((row for row in comparison["lineups"] if set(row["ids"]) == set(occupied)), None)
+    current_totals = current_row and current_row["totals"]
+    for row in comparison["lineups"]:
+        row["margins"] = margins(row["totals"])
+        row["worst_margin"] = (min(row["margins"].values())
+                               if None not in row["margins"].values() else None)
+        row["central_gain"] = (round(row["totals"]["central"] - current_totals["central"], 6)
+                               if current_totals else None)
+    robust_margin = None
+    if comparison["status"] == "OK":
+        robust_margin = max(comparison["lineups"], key=lambda row: (
+            row["worst_margin"], row["totals"]["central"]))
+    return {
+        **comparison, "observed": {"own": own_observed, "rival": rival_observed},
+        "rival_remaining": dict(rival_remaining), "current": dict(current),
+        "current_margins": margins(current_totals) if current_totals else None,
+        "current_references": {slot: by_id.get(str(pid)) for slot, pid in current.items()},
+        "maximin_margin": robust_margin, "win_probability": None,
+        "decision_basis": "JOINT_SCENARIOS_WITHOUT_WEIGHTS",
+        "counterargument": "La alineación de mayor referencia puede quedar abajo en el escenario adverso.",
+        "invalidate_on": ["nuevo inactivo o restricción", "cambio del rival o del marcador",
+                          "cambio de roster, kickoff o bloqueo"],
+    }
