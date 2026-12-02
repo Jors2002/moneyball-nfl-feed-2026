@@ -173,11 +173,11 @@ function actualizarModelosKDEF(){
  console.log('MBST SHADOW OK | S'+week+' | K pares '+record.metrics.K.n+' | DEF pares '+record.metrics.DEF.n+' | K conciliados '+record.reconciliation.matched+' | sin autorización');
  }finally{lock.releaseLock();}
 }
-function mbstLoad_(a,radar){
+function mbstLoad_(a,radar,allowLate=false){
  const p=mbstPrivateFile_('_MBCC_KDEF_LATEST.json',false);if(!p||!p.f)return {status:'PENDING',reason:'Ejecuta actualizarModelosKDEF para generar referencias privadas.'};
  const r=JSON.parse(p.f.getBlob().getDataAsString('UTF-8')),{recordHash,...body}=r;
  mbccAssert_(recordHash===mbccAuditHash_(body)&&r.authorization===false&&r.schemaVersion===MBST_VERSION,'Integridad K/DEF inválida.');
- if(r.week!==a.week||r.referenceVintage!==a.sourceVintage||r.scoringHash!==mbccAuditHash_(mbstRules_(radar.scoring_settings))||a.gate!=='REFERENCIAS_CONDICIONALES'||Date.now()-Date.parse(r.generatedAt)>36*3600000||Date.parse(r.generatedAt)>Date.now())return {status:'STALE',reason:'Actualizar modelos K/DEF; semana, scoring, frescura o vintage cambiaron.'};
+ if(r.week!==a.week||r.referenceVintage!==a.sourceVintage||r.scoringHash!==mbccAuditHash_(mbstRules_(radar.scoring_settings))||(a.gate!=='REFERENCIAS_CONDICIONALES'&&!(allowLate&&a.gate==='REVISAR_BLOQUEOS'))||Date.now()-Date.parse(r.generatedAt)>36*3600000||Date.parse(r.generatedAt)>Date.now())return {status:'STALE',reason:'Actualizar modelos K/DEF; semana, scoring, frescura o vintage cambiaron.'};
  return {...r,status:'SHADOW'};
 }
 

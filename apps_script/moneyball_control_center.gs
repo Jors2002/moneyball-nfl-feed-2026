@@ -96,8 +96,14 @@ function mbccLoad_() {
   const a=mbccBuild_(radar,v.data,s.data,r.data,{shadow:s.hash,receipt:r.hash},c,Date.now());
   try{a.gmReview=mbccGmReview_(a,mbccDecisionList_(mbccDocText_('decisions')).records,Date.now());}catch(e){a.gmReview={status:'UNAVAILABLE',reason:'No se pudo consultar el diario privado.'};}
   for(const p of a.rows)p.medical=mbcc35ApplyReport_(p.medical,a.gmReview,p.id);
-  try{a.specialTeams=typeof mbstLoad_==='function'?mbstLoad_(a,radar):{status:'PENDING',reason:'Instala KDEF.gs.'};}catch(e){a.specialTeams={status:'PENDING',reason:'No se pudo verificar el archivo K/DEF: '+e.message};}
+  try{a.specialTeams=typeof mbstLoad_==='function'?mbstLoad_(a,radar,a.gate==='REVISAR_BLOQUEOS'):{status:'PENDING',reason:'Instala KDEF.gs.'};}catch(e){a.specialTeams={status:'PENDING',reason:'No se pudo verificar el archivo K/DEF: '+e.message};}
   if(a.specialTeams.status==='SHADOW')for(const p of a.rows){const v=a.specialTeams.byId[p.id];if(p.position==='N/D'&&v?.position==='K'&&p.slot==='BANCA')p.position='K';}
+  try{
+    a.liveEvidence=mbccReadLive_(c, v.data.season, a.week, Date.now());
+    for(const p of a.rows) p.medical=mbccApplyLive_(p.medical,p.id,a.liveEvidence,Date.now());
+  }catch(e){a.liveEvidence={status:'UNVERIFIED',reason:e.message,events:[]};}
+  try{a.lateSwap=mbccLoadLate_(a,radar,v.data,s.data,c);}
+  catch(e){a.lateSwap={status:'BLOQUEADO',reason:e.message};}
   return a;
 }
 function probarControlCenter() {
@@ -429,7 +435,7 @@ function mbccSuiteHtml_(a,refreshUrl){
   ':root{color-scheme:dark;--bg:#0a111c;--card:#141e2b;--line:#293848;--muted:#a8b7c9;--green:#45d3a3}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4fb;font:15px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}h1{font-size:28px;letter-spacing:-1px;margin:2px 0}h2{font-size:20px;margin:0 0 12px}h3{font-size:16px;margin:16px 0 8px}p{line-height:1.55;margin:8px 0}small,.muted{color:var(--muted)}button,select,input,textarea{font:inherit;color:inherit;background:#1d2b3b;border:1px solid #35485c;border-radius:8px;padding:10px}button{cursor:pointer}a.mb-refresh{display:inline-block;text-decoration:none;color:inherit;background:#1d2b3b;border:1px solid #35485c;border-radius:8px;padding:10px}a.mb-refresh:hover{border-color:var(--green)}button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled){border-color:var(--green)}button:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:3px}a{color:var(--green)}section,.mb-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:18px;margin:12px 0}.mb-tag{font-size:11px;color:var(--green);font-weight:700;letter-spacing:2px}.mb-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.mb-metric{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.mb-metric strong{display:block;font-size:25px;margin-top:6px}.mb-metric small{font-size:12px}.mb-alert{border-left:3px solid #d8a95b;background:#221f24;padding:12px 15px;margin:12px 0;border-radius:8px;color:#eed8b5}.mb-bar-row{display:grid;grid-template-columns:1fr auto;gap:6px;margin-top:14px}.mb-bar-row b{font-variant-numeric:tabular-nums}.mb-track{grid-column:1/-1;height:9px;background:#283545;border-radius:9px;overflow:hidden}.mb-track i{display:block;height:100%;background:var(--green);border-radius:9px}.mb-nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.mb-tile{padding:18px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:13px;min-height:110px}.mb-tile span{color:var(--green);font-size:25px;display:block}.mb-tile strong{display:block;font-size:17px;margin:6px 0}.mb-tile small{display:block;font-size:12px}.mb-player{display:grid;grid-template-columns:60px 1fr auto;gap:10px;border-bottom:1px solid var(--line);padding:10px 0}.mb-player span{color:var(--muted)}.mb-player b,.number{color:var(--green)}.mb-own{background:#17352e}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid var(--line)}th{font-size:11px;color:var(--muted);text-transform:uppercase}td small{display:block}.slot{font-size:11px;color:var(--muted)}.compare{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.mb-source{white-space:pre-wrap;overflow-wrap:anywhere;max-height:500px;overflow:auto;color:#d8e2ee;font:13px/1.6 system-ui}.mb-back{margin-bottom:12px}.mb-page[hidden]{display:none!important}summary{cursor:pointer;margin:12px 0}footer{color:var(--muted);font-size:12px;padding:15px 0}textarea{max-width:100%}.mb-tile small,.mb-player span{font-size:12px}@media(max-width:600px){main{padding:13px}.mb-stats{grid-template-columns:repeat(2,1fr)}.mb-tile{padding:13px;min-height:96px}.mb-tile strong{font-size:15px}section,.mb-card{padding:13px}h1{font-size:24px}}'+
   mbccUxCss_()+mbcc31Css_()+mbcc32Css_()+mbcc34Css_()+mbcc35Css_()+'</style></head><body><div class="mb32-shell">'+mbcc32Nav_(nav,a.version)+'<main id="mb32-main"><header><div><div class="mb-tag">FOOTBALL INTELLIGENCE</div><h1>MONEYBALL OMEGA</h1><small>Control Center · v'+esc(a.version)+' · Radar '+esc(a.observedAt)+' UTC</small></div><div><button data-page="home">Inicio</button> '+mbccRefreshLink_(refreshUrl)+'</div></header>'+
   '<div class="mb-page" id="page-home"><div class="mb-stats">'+stats+'</div>'+uxHome+'<div class="mb32-secondary"><details class="mb-source-details"><summary>Estado de los datos</summary><div class="mb-alert"><b>'+esc(active?'Datos disponibles · decisiones condicionadas':'Revisión necesaria')+'</b><p>'+esc(notices.join(' '))+'</p><small>Radar: '+esc(a.observedAt)+' · Modelo: '+esc(a.generatedAt)+' (UTC)</small></div></details><details class="mb-source-details"><summary>Inteligencia predictiva · ver gráficas</summary><section><p class="muted">Modelo adaptativo · S'+esc(a.week)+' · Puntos estadísticos condicionales</p>'+(bars||'<p>Sin referencias vigentes.</p>')+'</section></details><details class="mb-source-details"><summary>Ver alineación actual de Sleeper</summary><section>'+strows+'<p><button data-page="lineup">Ver análisis de alineación</button></p></section></details></div></div>'+
-  '<div class="mb-page" id="page-lineup" hidden><button class="mb-back" data-page="home">← Inicio</button><h2>Tu alineación</h2><p class="muted">Compara tu equipo actual con las alternativas del modelo. Tú decides cuándo hacer un cambio.</p>'+uxLineup+'<details class="mb-source-details"><summary>Herramientas avanzadas y datos completos</summary>'+lineup+'</details></div>'+
+  '<div class="mb-page" id="page-lineup" hidden><button class="mb-back" data-page="home">← Inicio</button><h2>Tu alineación</h2><p class="muted">Compara tu equipo actual con las alternativas del modelo. Tú decides cuándo hacer un cambio.</p>'+mbccLateHtml_(a)+uxLineup+'<details class="mb-source-details"><summary>Herramientas avanzadas y datos completos</summary>'+lineup+'</details></div>'+
   '<div class="mb-page" id="page-scout" hidden><button data-page="home">← Inicio</button><section><h2>Estado del roster</h2>'+uxScout+'<details class="mb-source-details"><summary>Fuentes y notas de scouting</summary><p>'+esc(notices.join(' '))+'</p><p>Estado médico: '+esc(s.injuryStatus||'No verificado')+'. Los documentos son fotografías fechadas.</p>'+sourcePanel('scout','Scout y estadísticas')+sourcePanel('usage','Utilización, calendario y riesgos')+sourcePanel('changes','Cambios recientes')+'</details></section></div>'+
   '<div class="mb-page" id="page-learning" hidden><button data-page="home">← Inicio</button>'+mbcc34Accuracy_(a)+'<section><h2>Aprendizaje del modelo</h2><p>Error medio en puntos: menor es mejor. Comparación histórica cronológica, no prueba de superioridad futura.</p><button data-learn="learning">Consultar resultados</button><div id="learn-learning"></div></section></div>'+
   '<div class="mb-page" id="page-playoff" hidden><button data-page="home">← Inicio</button><section><h2>Camino a playoffs</h2>'+uxPlayoff+'<p>Inicio S'+esc(s.playoffStart)+' · '+esc(s.playoffTeams)+' equipos · Orden estimado por récord y PF, no bracket oficial.</p><div class="scroll"><table><thead><tr><th>#</th><th>Equipo</th><th>Récord</th><th>PF</th><th>PA</th></tr></thead><tbody>'+stand+'</tbody></table></div>'+sourcePanel('state','Estado y calendario de liga')+'<p>No se calculan probabilidades sin un modelo calibrado y bracket verificado.</p></section></div>'+
@@ -831,4 +837,244 @@ function mbcc35ApplyReport_(medical,review,id){
  if(['INJURY_LIMITED','INJURY_DNP'].includes(e.kind)&&!['Q','D','OTHER'].includes(m.code)&&m.observedAt)return {...m,code:'OTHER',label:'Riesgo reportado · '+(e.kind==='INJURY_DNP'?'no entrenó por lesión':'práctica limitada por lesión'),report};
  if(['CLEARED','FULL_PRACTICE_NO_DESIGNATION'].includes(e.kind)&&['CLEAR','RECOVERY'].includes(m.code)&&(m.code==='CLEAR'||m.clearable===true&&Date.parse(e.reportedAt)>Date.parse(m.lastRiskAt)))return {...m,code:'CLEAR',label:'Healthy · reporte contrastado',report};
  return m;
+}
+
+/** Private read-only late swap. Archived projections retain their original vintage. */
+function mbccLateInputs_(league, rosters, matchups, sleeperGames, csv, season, week, own, now) {
+  const reject = reason => { throw new Error(reason); };
+  const settings = league.settings || {};
+  const slots = (league.roster_positions || []).filter(s => s !== 'BN');
+  if (String(league.season) !== String(season) || settings.num_teams !== 10 ||
+      settings.best_ball !== 0 || settings.max_subs !== 0 ||
+      slots.join() !== 'QB,RB,RB,WR,WR,TE,WRRB_FLEX,K,DEF') reject('Reglas BRR o AutoSubs por verificar.');
+  const roster = rosters.find(r => r.roster_id === own.roster_id);
+  const match = matchups.find(m => m.roster_id === own.roster_id);
+  if (!roster || !match || rosters.length !== 10 || matchups.length !== 10 ||
+      new Set(rosters.map(r => r.roster_id)).size !== 10 ||
+      new Set(matchups.map(m => m.roster_id)).size !== 10 ||
+      JSON.stringify(roster.starters) !== JSON.stringify(own.starters) ||
+      JSON.stringify(match.starters) !== JSON.stringify(own.starters) ||
+      JSON.stringify([...roster.players].sort()) !== JSON.stringify([...own.players].sort()) ||
+      JSON.stringify([...(roster.reserve || [])].sort()) !== JSON.stringify([...(own.reserve || [])].sort()))
+    reject('Roster, IR o titulares cambiaron. Actualiza el radar.');
+  const opponent = matchups.filter(m => m.matchup_id === match.matchup_id && m.roster_id !== own.roster_id);
+  const normalize = t => ({LA:'LAR', JAC:'JAX', WSH:'WAS'}[t] || t);
+  const key = (home, away) => normalize(home) + '/' + normalize(away);
+  const games = sleeperGames.filter(g => g.week === week);
+  const header = csv[0];
+  const fields = ['season','game_type','week','gameday','gametime','home_team','away_team'];
+  const ix = Object.fromEntries(fields.map(k => [k, header.indexOf(k)]));
+  if (!games.length || fields.some(k => ix[k] < 0)) reject('Calendario sin cobertura.');
+  const dated = csv.slice(1).filter(r => r[ix.season] === String(season) &&
+    r[ix.game_type] === 'REG' && r[ix.week] === String(week));
+  const teams = {};
+  for (const g of games) {
+    const pair = dated.filter(r => key(r[ix.home_team], r[ix.away_team]) === key(g.home, g.away));
+    if (teams[normalize(g.home)] || teams[normalize(g.away)]) reject('Calendario duplicado.');
+    let kickoff = null;
+    if (pair.length === 1 && pair[0][ix.gameday] === g.date &&
+        /^\d{4}-\d{2}-\d{2}$/.test(g.date) && /^\d{2}:\d{2}$/.test(pair[0][ix.gametime])) {
+      const date = g.date + ' ' + pair[0][ix.gametime];
+      const instant = Utilities.parseDate(date,'America/New_York','yyyy-MM-dd HH:mm');
+      if (Utilities.formatDate(instant,'America/New_York','yyyy-MM-dd HH:mm') === date) kickoff = instant.getTime();
+    }
+    let lock = 'UNKNOWN';
+    if (['complete','in_progress','in_game','live'].includes(g.status) && kickoff !== null && kickoff <= now) lock = 'LOCKED';
+    if (g.status === 'pre_game' && kickoff !== null && kickoff > now) lock = 'OPEN';
+    const entry = {lock, kickoff, gameStatus:g.status, sourceId:g.game_id};
+    teams[normalize(g.home)] = entry;
+    teams[normalize(g.away)] = entry;
+  }
+  return {teams, observedAt: now, points:match.players_points || {},
+    ownPoints:match.custom_points ?? match.points ?? null,
+    opponentPoints:opponent.length === 1 ? opponent[0].custom_points ?? opponent[0].points ?? null : null,
+    scheduleCoverage:games.length === dated.length && dated.every(r => games.some(g =>
+      key(g.home,g.away) === key(r[ix.home_team],r[ix.away_team])))};
+}
+
+function mbccLateSolve_(rows) {
+  const slots = ['QB','RB1','RB2','WR1','WR2','TE','WRRB_FLEX','K','DEF'];
+  const eligible = ['QB','RB','RB','WR','WR','TE','RB/WR','K','DEF'];
+  const allowed = (p,i) => eligible[i].split('/').includes(p.position);
+  const current = slots.map(s => rows.find(p => p.slot === s));
+  const out = {status:'CONDICIONADO', count:0, current:null, best:null, alternatives:[],
+    missing:[], planB:[], authorization:false};
+  if (current.some(p => !p) || new Set(rows.map(p => p.id)).size !== rows.length) return out;
+  // Keep started and uncertain starter slots intact. A missing clock on one
+  // player does not stop legal swaps in unrelated positions.
+  const fixed = current.map((p,i) => p.evidenceUnresolved || p.lock !== 'OPEN' && p.lock !== 'BYE' ||
+    (!p.absent && p.lock === 'OPEN' && (!Number.isFinite(p.reference) || !allowed(p,i))));
+  const fixedIds = new Set(current.filter((_,i) => fixed[i]).map(p => p.id));
+  const candidates = rows.filter(p => p.lock === 'OPEN' && !p.absent && !p.reserve && !p.evidenceUnresolved &&
+    Number.isFinite(p.reference) && !fixedIds.has(p.id));
+  out.missing = rows.filter(p => p.evidenceUnresolved || p.lock === 'UNKNOWN' || p.lock === 'OPEN' &&
+    !p.absent && !p.reserve && !Number.isFinite(p.reference)).map(p => p.name);
+  const selections = new Map();
+  const pendingTotal = lineup => {
+    const future = lineup.filter(p => p.lock !== 'LOCKED');
+    return future.every(p => p.lock === 'OPEN' && !p.absent && !p.evidenceUnresolved && Number.isFinite(p.reference))
+      ? future.reduce((n,p) => n+p.reference,0) : null;
+  };
+  const remaining = lineup => lineup.filter((_,i) => !fixed[i]).reduce((n,p) => n+p.reference,0);
+  const compare = (x,y) => y.comparable-x.comparable || y.flexKickoff-x.flexKickoff || y.matches-x.matches;
+  const visit = (i,lineup,used) => {
+    if (i === slots.length) {
+      out.count++;
+      const row = {assignment:lineup.map((p,j) => ({slot:slots[j],id:p.id,name:p.name,lock:p.lock})),
+        pending:pendingTotal(lineup), comparable:remaining(lineup),
+        flexKickoff:lineup[6].kickoff ?? -1, matches:lineup.filter((p,j) => p.id === current[j].id).length};
+      const key = lineup.map(p => p.id).sort().join('|');
+      const previous = selections.get(key);
+      if (!previous || compare(row,previous) < 0) selections.set(key,row);
+      return;
+    }
+    for (const p of fixed[i] ? [current[i]] : candidates)
+      if (!used.has(p.id) && (fixed[i] || allowed(p,i))) {
+        used.add(p.id);
+        visit(i+1,[...lineup,p],used);
+        used.delete(p.id);
+      }
+  };
+  visit(0,[],new Set());
+  const sorted = Array.from(selections.values()).sort(compare);
+  out.best = sorted[0] || null;
+  out.alternatives = sorted.slice(1,4);
+  out.current = pendingTotal(current);
+  out.delta = out.current !== null && out.best?.pending != null ? out.best.pending-out.current : null;
+  const locked = current.filter(p => p.lock === 'LOCKED');
+  out.lockedPoints = locked.every(p => Number.isFinite(p.actual)) ? locked.reduce((n,p) => n+p.actual,0) : null;
+  if (out.best) {
+    out.status = out.missing.length || current.some((p,i) => fixed[i] && (p.lock !== 'LOCKED' || !allowed(p,i)))
+      ? 'COBERTURA_PARCIAL' : 'ESCENARIO_CONDICIONAL';
+    for (const starter of out.best.assignment.filter(p => p.lock === 'OPEN')) {
+      const p = rows.find(r => r.id === starter.id);
+      if (!p.risk) continue;
+      const i = slots.indexOf(starter.slot);
+      const backup = candidates.filter(r => !r.risk && r.kickoff >= p.kickoff &&
+        !out.best.assignment.some(s => s.id === r.id) && allowed(r,i)).sort((a,b) => b.reference-a.reference)[0];
+      out.planB.push({starter:p.name, backup:backup?.name || null, deadline:p.kickoff});
+    }
+  }
+  return out;
+}
+
+function mbccLoadLate_(a, radar, view, shadow, config) {
+  const id = String(config.leagueId || radar.league_id || radar.leagueId || '');
+  if (!/^\d+$/.test(id)) throw Error('Configura leagueId en moneyballControlConfig_.');
+  if (a.gate === 'RADAR_DESACTUALIZADO' || Date.now()-Date.parse(shadow.generatedAt)>168*3600000)
+    throw Error('Actualiza radar y referencias.');
+  const base = 'https://api.sleeper.app/v1/league/'+id;
+  const urls = [base,base+'/rosters',base+'/matchups/'+a.week,
+    'https://api.sleeper.app/schedule/nfl/regular/'+view.season,
+    'https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv'];
+  const response = UrlFetchApp.fetchAll(urls.map(url => ({url,muteHttpExceptions:true,followRedirects:false})));
+  const raw = response.map(r => {
+    if (r.getResponseCode() !== 200) throw Error('Una fuente de bloqueos no respondió.');
+    return r.getContentText('UTF-8');
+  });
+  const [league,rosters,matchups,games] = raw.slice(0,4).map(JSON.parse);
+  if (String(league.league_id) !== id || JSON.stringify(Object.entries(league.scoring_settings).sort()) !==
+      JSON.stringify(Object.entries(radar.scoring_settings).sort())) throw Error('Liga o scoring cambiaron.');
+  const own = radar.teams.find(r => r.roster_id === config.rosterId);
+  const snapshot = mbccLateInputs_(league,rosters,matchups,games,Utilities.parseCsv(raw[4]),
+    view.season,a.week,own,Date.now());
+  const health = mbcc35HealthSnapshot_(radar,snapshot.observedAt)?.byId || {};
+  const rows = a.rows.map(p => {
+    const v = view.bySleeper[p.id], frozen = shadow.bySleeper[p.id];
+    const kdef = a.specialTeams?.status === 'SHADOW' ? a.specialTeams.byId?.[p.id] : null;
+    const team = p.position === 'DEF' ? p.id : health[p.id]?.team || v?.team;
+    const normalized = {LA:'LAR',JAC:'JAX',WSH:'WAS'}[team] || team;
+    const game = snapshot.teams[normalized];
+    const bye = !game && v?.state === 'EXCLUDED_BYE' && snapshot.scheduleCoverage;
+    const offense = v?.team === team && ['CONDITIONAL_REFERENCE_ONLY','PREGAME_WINDOW_ENDED_RECHECK_LOCKS'].includes(v.state) &&
+      frozen?.decisionAuthorized === false && frozen.position === p.position;
+    const reference = offense ? frozen.adaptive :
+      kdef?.state === 'CONDITIONAL_REFERENCE_ONLY' && kdef.position === p.position && kdef.decisionAuthorized === false ? kdef.points : null;
+    return {...p, lock:game?.lock || (bye ? 'BYE' : 'UNKNOWN'), kickoff:game?.kickoff ?? null,
+      reference, actual:snapshot.points[p.id], reserve:p.slot === 'IR', absent:p.medical?.blocked === true,
+      evidenceUnresolved:p.medical?.evidenceUnresolved === true,
+      risk:Boolean(p.medical?.workloadLimited || !['CLEAR','AVAILABLE'].includes(p.medical?.code))};
+  });
+  const result = mbccLateSolve_(rows);
+  const future = rows.filter(p => p.lock === 'OPEN').map(p => p.kickoff);
+  return {...result, observedAt:snapshot.observedAt, ownPoints:snapshot.ownPoints, opponentPoints:snapshot.opponentPoints,
+    sources:urls, projectionVintage:a.sourceVintage, nextDeadline:future.length ? Math.min(...future) : null,
+    locks:rows.filter(p => p.lock !== 'OPEN').map(p => ({name:p.name,slot:p.slot,state:p.lock})),
+    scoringReconciled:false, winProbability:null,evidenceStatus:a.liveEvidence?.status || 'NOT_CONFIGURED'};
+}
+function mbccLateHtml_(a) {
+  const r = a.lateSwap;
+  if (!r) return '';
+  const esc = mbccEsc_;
+  if (!r.best) return '<section><h3>Late swap</h3><p>'+esc(r.reason || 'Sin combinación verificable con los datos actuales.')+'</p></section>';
+  const clock = n => n === null ? 'N/D' : Utilities.formatDate(new Date(n),'America/Monterrey','dd/MM HH:mm');
+  const points = mbccFmt_;
+  const lineup = x => x.assignment.map(p => esc(p.slot+': '+p.name+(p.lock === 'LOCKED' ? ' (bloqueado)' : p.lock === 'UNKNOWN' ? ' (por verificar)' : ''))).join(' · ');
+  return '<section><h3>Late swap · '+esc(r.status)+'</h3><p>Marcador Sleeper: '+points(r.ownPoints)+' a '+points(r.opponentPoints)+
+    '. Puntos observados de titulares bloqueados: '+points(r.lockedPoints)+'.</p><p>'+lineup(r.best)+
+    '</p><p>Referencias pendientes: '+points(r.best.pending)+' · Actual: '+points(r.current)+' · Diferencia: '+points(r.delta)+
+    ' · Siguiente kickoff del roster: '+esc(clock(r.nextDeadline))+' MTY.</p>'+
+    (r.missing.length ? '<p>Por verificar: '+esc(r.missing.join(', '))+'.</p>' : '')+
+    r.planB.map(p => '<p>'+esc(p.starter)+': '+esc(p.backup || 'sin suplente equivalente que conserve el horario')+'</p>').join('')+
+    a.rows.filter(p => p.medical?.live).map(p => {
+      const m = p.medical.live;
+      return '<p>'+esc(p.name)+' · '+esc(m.kind+' '+m.value)+' · '+esc(m.eventDate)+' · <a href="'+
+        esc(m.sourceUrl)+'" target="_blank" rel="noopener noreferrer">Reporte oficial</a></p>';
+    }).join('')+
+    '<details><summary>Alternativas y fuentes</summary>'+r.alternatives.map(x => '<p>'+lineup(x)+'</p>').join('')+
+    '<p>Captura '+esc(clock(r.observedAt))+' MTY. Referencia '+esc(r.projectionVintage)+
+    '. Evidencia médica: '+esc(r.evidenceStatus || 'N/D')+'. Verifica nuevos inactivos, cambios al calendario y períodos de bloqueo antes de mover.</p>'+
+    r.sources.map(url => '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(url)+'</a><br>').join('')+
+    '</details></section>';
+}
+
+function mbccReadLive_(config, season, week, now) {
+  if (!config.liveEvidenceFileId) return {status:'NOT_CONFIGURED',events:[]};
+  const f = DriveApp.getFileById(config.liveEvidenceFileId);
+  if (String(f.getSharingAccess()) !== 'PRIVATE' || f.getEditors().length || f.getViewers().length)
+    throw Error('El archivo de evidencia debe ser privado.');
+  const {payload,sha256} = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  return mbccVerifyLive_(payload,sha256,season,week,now);
+}
+function mbccVerifyLive_(payload, sha256, season, week, now) {
+  if (typeof payload !== 'string' || mbccHash_(Utilities.newBlob(payload).getBytes()) !== sha256)
+    throw Error('Hash de evidencia no coincide.');
+  const ledger = JSON.parse(payload);
+  const generated = Date.parse(ledger.generatedAt);
+  if (ledger.schemaVersion !== 1 || ledger.authorization !== false || ledger.projectionAdjustment !== null ||
+      ledger.season !== season || ledger.week !== week || !Number.isFinite(generated) ||
+      generated > now || now-generated > 72*3600000 || !Array.isArray(ledger.events))
+    throw Error('Evidencia desactualizada o incompatible.');
+  const events = ledger.events.filter(e => e.quality === 'OFFICIAL' && e.season === season && e.week === week &&
+    /^https:\/\/[a-z0-9.-]+\//i.test(e.sourceUrl) && /^[a-f0-9]{64}$/.test(e.sourceHash) &&
+    Date.parse(e.publishedAt) <= Date.parse(e.acquiredAt) && Date.parse(e.acquiredAt) <= generated &&
+    Date.parse(e.expiresAt) > now);
+  return {status:ledger.failures?.length ? 'PARTIAL' : 'CURRENT',events,
+    availability:ledger.availability || {}, observedAt:ledger.generatedAt};
+}
+function mbccApplyLive_(medical, id, evidence, now) {
+  const rows = evidence.events.filter(e => e.playerId === id && Date.parse(e.expiresAt) > now);
+  const state = evidence.availability?.[id];
+  if (!rows.length && state?.status !== 'CONFLICT') return medical;
+  if (state?.status === 'CONFLICT')
+    return {...medical, code:medical.blocked ? medical.code : 'UNKNOWN',
+      label:'Reportes contradictorios · '+medical.label, workloadLimited:true,evidenceUnresolved:true};
+  const decisive = rows.find(e => e.id === state?.driverId);
+  const workload = rows.find(e => e.kind === 'PARTICIPATION_LIMIT' || e.kind === 'PRACTICE' && ['LP','DNP'].includes(e.value));
+  const live = decisive || workload || rows.find(e => e.kind === 'PRACTICE') || rows[0];
+  const payload = {...medical,live,workloadLimited:Boolean(workload)};
+  if (decisive && state.status === 'UNAVAILABLE')
+    return {...payload,code:'ABSENT',blocked:true,label:decisive.value+' · parte oficial'};
+  if (decisive && state.status === 'UNCERTAIN' && !medical.blocked)
+    return {...payload,code:decisive.value === 'DOUBTFUL' ? 'D' : 'Q',label:decisive.value+' · parte oficial'};
+  if (decisive && state.status === 'ACTIVE' && !medical.blocked)
+    return {...payload,code:'AVAILABLE',label:'Activo · volumen por confirmar'};
+  return payload;
+}
+
+function probarInteligenciaEnVivo() {
+  const a = mbccLoad_();
+  const r = a.lateSwap;
+  console.log('MB LIVE | S'+a.week+' | '+(a.liveEvidence?.status || 'UNVERIFIED')+
+    ' | '+(r?.status || 'BLOQUEADO')+' | '+(r?.count || 0)+' asignaciones');
 }
