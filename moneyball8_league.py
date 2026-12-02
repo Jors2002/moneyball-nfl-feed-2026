@@ -161,3 +161,127 @@ def write_private_report(path, report):
     temp = path.with_suffix(path.suffix+'.tmp')
     temp.write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2)+'\n')
     temp.replace(path)
+
+
+def _scenario_points(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+        raise ValueError("Scenario scores must be finite numbers")
+    return Decimal(str(value))
+
+
+def _rank_key(row):
+    return (row['wins'] + Decimal('0.5') * row['ties'], row['pf'], row['pa'])
+
+
+def simulate_brr_playoffs(league, rosters, bracket, nfl, regular_schedule, scenarios):
+    """Replay W13–17 with explicit scores, or report unresolved outcomes.
+
+    The captured fixed bracket supplies semifinal routing; teams are mapped
+    by seed, not by the provisional roster IDs assigned before W15.
+    """
+    snapshot = build(league, rosters, bracket, nfl)
+    config = league['settings']
+    if (config.get('playoff_seed_type'), config.get('playoff_round_type'),
+        config.get('playoff_type'), config.get('best_ball')) != (0, 0, 0, 0):
+        raise ValueError('Only default single-week BRR brackets are supported')
+    if config.get('divisions') or config.get('league_average_match') or any(
+        roster.get('settings', {}).get('division') is not None for roster in rosters
+    ):
+        raise ValueError('Division or median-game seeding needs separate rules')
+    if config.get('last_scored_leg') != 12:
+        raise ValueError('W13–17 scenario needs standings closed through W12')
+    initial = {r['roster_id']: {**r, 'pf':_scenario_points(r['pf']), 'pa':_scenario_points(r['pa'])}
+               for r in snapshot['standings']}
+    if any(row['wins']+row['losses']+row['ties'] != 12 for row in initial.values()):
+        raise ValueError('Standings are not closed through W12')
+    if set(regular_schedule) != {13,14} or not scenarios:
+        raise ValueError('W13 and W14 schedule and at least one scenario required')
+    pairs = {}
+    for week, matchups in regular_schedule.items():
+        seen = {}
+        for m in matchups:
+            if type(m.get('matchup_id')) is not int or type(m.get('roster_id')) is not int:
+                raise ValueError('Missing regular season match identity')
+            seen.setdefault(m['matchup_id'], []).append(m['roster_id'])
+        if len(seen) != 5 or any(len(g) != 2 for g in seen.values()) or sorted(
+            team for g in seen.values() for team in g
+        ) != sorted(initial):
+            raise ValueError('Regular season pairings do not cover all rosters exactly once')
+        pairs[week] = [tuple(teams) for teams in seen.values()]
+
+    provisional = sorted(initial, key=lambda team: _rank_key(initial[team]), reverse=True)[:6]
+    if len({_rank_key(initial[team]) for team in provisional}) != 6 or any(
+        _rank_key(initial[team]) == _rank_key(initial[provisional[-1]])
+        for team in set(initial)-set(provisional)
+    ):
+        raise ValueError('Cannot derive fixed bracket routing from tied provisional seeds')
+    seed_of = {team: index for index, team in enumerate(provisional, 1)}
+    championship = [m for m in bracket if not m.get('p') or m['p'] == 1]
+    by_round = {r: [m for m in championship if m['r'] == r] for r in (1,2,3)}
+    if [len(by_round[r]) for r in (1,2,3)] != [2,2,1] or len(championship) != 5:
+        raise ValueError('Unrecognized championship bracket')
+    first_pairs = {frozenset(seed_of.get(m.get(side)) for side in ('t1','t2'))
+                   for m in by_round[1]}
+    if first_pairs != {frozenset({3,6}),frozenset({4,5})}:
+        raise ValueError('Observed first round disagrees with default seed order')
+    def sides(match):
+        return [(match.get(side), match.get(side+'_from')) for side in ('t1','t2')]
+    first_ids = {m['m'] for m in by_round[1]}
+    semi_ids = {m['m'] for m in by_round[2]}
+    semi_seeds, semi_sources = set(), set()
+    for match in by_round[2]:
+        seeds = [seed_of.get(team) for team, source in sides(match) if not source]
+        sources = [source.get('w') for team, source in sides(match) if source]
+        if len(seeds) != 1 or len(sources) != 1:
+            raise ValueError('Semifinal needs bye seed and first-round winner')
+        semi_seeds.update(seeds)
+        semi_sources.update(sources)
+    if semi_seeds != {1,2} or semi_sources != first_ids or {
+        source.get('w') for _, source in sides(by_round[3][0]) if source
+    } != semi_ids:
+        raise ValueError('Inconsistent semifinal or championship routes')
+
+    outputs = {}
+    for name, weekly in scenarios.items():
+        if set(weekly) != {13,14,15,16,17} or any(set(scores)-initial.keys() for scores in weekly.values()):
+            raise ValueError('Scenario weeks or roster IDs disagree')
+        scores = {week: {team: _scenario_points(value) for team,value in values.items()}
+                  for week, values in weekly.items()}
+        table = {team: dict(row) for team,row in initial.items()}
+        for week in (13,14):
+            if set(scores[week]) != set(initial):
+                raise ValueError('Regular season scenario requires scores from all ten teams')
+            for a,b in pairs[week]:
+                for team,other in ((a,b),(b,a)):
+                    own,rival = scores[week][team],scores[week][other]
+                    table[team]['pf'] += own
+                    table[team]['pa'] += rival
+                    table[team]['wins' if own>rival else 'losses' if own<rival else 'ties'] += 1
+        ranked = sorted(table, key=lambda team: _rank_key(table[team]), reverse=True)
+        tied = {team for team in ranked[:6] if sum(
+            _rank_key(table[team]) == _rank_key(row) for row in table.values()) > 1}
+        seeds = None if tied else ranked[:6]
+        games, winners = [], {}
+        if seeds is not None:
+            seed = {team:index for index,team in enumerate(seeds,1)}
+            for week in (15,16,17):
+                for match in by_round[week-14]:
+                    a,b = (winners.get(source['w']) if source else seeds[seed_of[team]-1]
+                           for team,source in sides(match))
+                    pa,pb = (scores[week].get(team) for team in (a,b))
+                    winner = None
+                    if pa is not None and pb is not None:
+                        winner = a if (pa,-seed[a])>(pb,-seed[b]) else b
+                    winners[match['m']] = winner
+                    games.append({'week':week,'match':match['m'],'teams':[a,b],
+                                  'points':[float(p) if p is not None else None for p in (pa,pb)],
+                                  'winner':winner})
+        outputs[name] = {'status':'TIEBREAK_UNRESOLVED' if tied else
+                         'SCENARIO_COMPLETE' if games[-1]['winner'] is not None else 'MISSING_PLAYOFF_SCORES',
+                         'tied_rosters':sorted(tied), 'seed_order':seeds, 'byes':seeds[:2] if seeds else None,
+                         'standings':[{**table[t],'pf':float(table[t]['pf']),'pa':float(table[t]['pa'])}
+                                      for t in ranked], 'games':games,
+                         'champion':games[-1]['winner'] if games else None}
+    return {'source_status':'DEFAULT_RULES_AND_CAPTURED_FIXED_BRACKET',
+            'scenarios':outputs, 'championship_probability':None,
+            'unresolved_override':'Commissioner changes or reseeding require a fresh bracket.'}

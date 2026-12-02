@@ -98,11 +98,12 @@ function mbccLoad_() {
   for(const p of a.rows)p.medical=mbcc35ApplyReport_(p.medical,a.gmReview,p.id);
   try{a.specialTeams=typeof mbstLoad_==='function'?mbstLoad_(a,radar,a.gate==='REVISAR_BLOQUEOS'):{status:'PENDING',reason:'Instala KDEF.gs.'};}catch(e){a.specialTeams={status:'PENDING',reason:'No se pudo verificar el archivo K/DEF: '+e.message};}
   if(a.specialTeams.status==='SHADOW')for(const p of a.rows){const v=a.specialTeams.byId[p.id];if(p.position==='N/D'&&v?.position==='K'&&p.slot==='BANCA')p.position='K';}
+  const healthBeforeLive = Object.fromEntries(a.rows.map(p => [p.id,p.medical]));
   try{
     a.liveEvidence=mbccReadLive_(c, v.data.season, a.week, Date.now());
     for(const p of a.rows) p.medical=mbccApplyLive_(p.medical,p.id,a.liveEvidence,Date.now());
   }catch(e){a.liveEvidence={status:'UNVERIFIED',reason:e.message,events:[]};}
-  try{a.lateSwap=mbccLoadLate_(a,radar,v.data,s.data,c);}
+  try{a.lateSwap=mbccLoadLate_(a,radar,v.data,s.data,c,healthBeforeLive);}
   catch(e){a.lateSwap={status:'BLOQUEADO',reason:e.message};}
   return a;
 }
@@ -958,7 +959,7 @@ function mbccLateSolve_(rows) {
   return out;
 }
 
-function mbccLoadLate_(a, radar, view, shadow, config) {
+function mbccLoadLate_(a, radar, view, shadow, config, healthBeforeLive={}) {
   const id = String(config.leagueId || radar.league_id || radar.leagueId || '');
   if (!/^\d+$/.test(id)) throw Error('Configura leagueId en moneyballControlConfig_.');
   if (a.gate === 'RADAR_DESACTUALIZADO' || Date.now()-Date.parse(shadow.generatedAt)>168*3600000)
@@ -996,11 +997,33 @@ function mbccLoadLate_(a, radar, view, shadow, config) {
       risk:Boolean(p.medical?.workloadLimited || !['CLEAR','AVAILABLE'].includes(p.medical?.code))};
   });
   const result = mbccLateSolve_(rows);
+  const change = mbccLiveChange_(rows,healthBeforeLive,result);
   const future = rows.filter(p => p.lock === 'OPEN').map(p => p.kickoff);
   return {...result, observedAt:snapshot.observedAt, ownPoints:snapshot.ownPoints, opponentPoints:snapshot.opponentPoints,
     sources:urls, projectionVintage:a.sourceVintage, nextDeadline:future.length ? Math.min(...future) : null,
     locks:rows.filter(p => p.lock !== 'OPEN').map(p => ({name:p.name,slot:p.slot,state:p.lock})),
-    scoringReconciled:false, winProbability:null,evidenceStatus:a.liveEvidence?.status || 'NOT_CONFIGURED'};
+    scoringReconciled:false, winProbability:null,change,evidenceStatus:a.liveEvidence?.status || 'NOT_CONFIGURED'};
+}
+function mbccLiveChange_(rows, before, after) {
+  const affected = rows.filter(row => before[row.id] && (row.medical?.live || row.evidenceUnresolved));
+  if (!affected.length) return null;
+  const earlier = mbccLateSolve_(rows.map(row => {
+    const medical = before[row.id];
+    return medical ? {...row,absent:medical.blocked === true,
+      evidenceUnresolved:medical.evidenceUnresolved === true,
+      risk:Boolean(medical.workloadLimited || !['CLEAR','AVAILABLE'].includes(medical.code))} : row;
+  }));
+  const previous = earlier.best?.pending ?? null;
+  const updated = after.best?.pending ?? null;
+  return {before:earlier.best?.assignment ?? null, after:after.best?.assignment ?? null,
+    pendingBefore:previous,pendingAfter:updated,
+    pendingDelta:mbccNumber_(previous)&&mbccNumber_(updated)?updated-previous:null,
+    referenceAdjustment:null,
+    evidence:affected.map(({id, name, medical}) => ({id,name,
+      prior:before[id].label,current:medical.label,workloadLimited:medical.workloadLimited === true,
+      source:medical.live?.sourceUrl ?? null, acquiredAt:medical.live?.acquiredAt ?? null,
+      eventId:medical.live?.id ?? null})),
+    reversal:'Revisar reporte oficial posterior, cambio de horario o ajuste del roster.'};
 }
 function mbccLateHtml_(a) {
   const r = a.lateSwap;
@@ -1021,6 +1044,13 @@ function mbccLateHtml_(a) {
       return '<p>'+esc(p.name)+' · '+esc(m.kind+' '+m.value)+' · '+esc(m.eventDate)+' · <a href="'+
         esc(m.sourceUrl)+'" target="_blank" rel="noopener noreferrer">Reporte oficial</a></p>';
     }).join('')+
+    (r.change ? '<details><summary>Impacto de reportes oficiales en la alineación</summary>'+
+      '<p>Antes: '+(r.change.before?lineup({assignment:r.change.before}):'Sin combinación')+'</p>'+
+      '<p>Puntos pendientes antes '+points(r.change.pendingBefore)+' y después '+points(r.change.pendingAfter)+
+      ' · Variación '+points(r.change.pendingDelta)+'</p>'+
+      r.change.evidence.map(e => '<p>'+esc(e.name)+' · '+esc(e.prior)+' → '+esc(e.current)+
+        (e.acquiredAt?' · '+esc(e.acquiredAt):'')+'</p>').join('')+
+      '<p>'+esc(r.change.reversal)+'</p></details>' : '')+
     '<details><summary>Alternativas y fuentes</summary>'+r.alternatives.map(x => '<p>'+lineup(x)+'</p>').join('')+
     '<p>Captura '+esc(clock(r.observedAt))+' MTY. Referencia '+esc(r.projectionVintage)+
     '. Evidencia médica: '+esc(r.evidenceStatus || 'N/D')+'. Verifica nuevos inactivos, cambios al calendario y períodos de bloqueo antes de mover.</p>'+

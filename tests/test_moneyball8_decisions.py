@@ -236,3 +236,47 @@ def test_role_warning_blocks_even_an_attractive_numeric_projection():
     out=optimize_lineup(rows)
     assert out['status']=='INSUFFICIENT_DATA' and out['total'] is None
     assert {'id':'wilson','reason':'ROLE_REVIEW_REQUIRED'} in out['missing']
+
+
+def test_live_matchup_keeps_observed_points_and_ignores_locked_pregame_projection():
+    from moneyball8_decisions import SLOTS, compare_live_matchup
+    players = [{'id':f'p{i}', 'positions':[pos], 'projection':10., 'available':True}
+               for i,pos in enumerate(['QB','RB','RB','WR','WR','TE','RB','K','DEF'])]
+    players[0]['projection']=150.
+    players += [{'id':'rb','positions':['RB'],'projection':12.,'available':True},
+                {'id':'bench-locked','positions':['RB'],'projection':120.,'available':True}]
+    current = {slot:f'p{i}' for i,slot in enumerate(SLOTS)}
+    adverse = {p['id']:p['projection'] for p in players}
+    favorable = dict(adverse)
+    adverse['rb'] = 0.
+    result = compare_live_matchup(players, current, {'conservative':adverse,'favorable':favorable},
+        own_observed=25., rival_observed=30., rival_remaining={'central':70.,'conservative':80.,'favorable':55.},
+        locked_remaining={s:{'p0':0.} for s in ('central','conservative','favorable')},
+        locked_slots={'QB':'p0'},locked_bench_ids=['bench-locked'])
+    central = result['best_by_scenario']['central']
+    assert central['margins']['central']==7.
+    assert central['central_gain']==2.
+    assert central['assignment']['QB']=='p0'
+    assert 'bench-locked' not in central['ids']
+    assert 'rb' not in result['maximin_margin']['ids']
+    assert result['current_margins']['central']==5.
+    assert result['win_probability'] is None
+    assert players[0]['projection']==150.
+
+
+def test_private_scoring_replay_has_verified_input_fingerprint(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    fixture = {'mode':'scoring','input':{'scoring':{'fum_lost':-2},
+        'rows':[{'key':'example','position':'RB','stats':{'fum_lost':1},'observed':-2}]}}
+    source,target = tmp_path/'bundle.json',tmp_path/'result.json'
+    source.write_text(json.dumps(fixture))
+    subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'moneyball_live_replay.py'),
+                    '--bundle',str(source),'--output',str(target)],check=True)
+    result = json.loads(target.read_text())
+    assert result['report']['rows'][0]['status']=='MATCH'
+    assert result['authorization'] is False
+    assert len(result['input_sha256'])==64

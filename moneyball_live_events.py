@@ -161,4 +161,3 @@ def resolve_availability(events):
                      'historyIds':[e['id'] for e in history]}
         usable.extend(e for e in current if e['id'] not in conflicts)
     return usable,sorted(set(conflicts)),states
-

@@ -75,3 +75,31 @@ def test_cross_team_duplicate_ownership_rejected():
     r[1]['players'][0]=r[0]['players'][0]
     r[1]['starters'][0]=r[0]['players'][0]
     with pytest.raises(ValueError,match='cross-team'):build(l,r,b,n)
+
+
+def test_playoff_paths_use_observed_routes_and_higher_seed_on_tie():
+    from moneyball8_league import simulate_brr_playoffs
+    league, rosters, bracket, nfl = fixture()
+    league['settings'].update(last_scored_leg=12,playoff_type=0,playoff_seed_type=0,
+                              playoff_round_type=0,best_ball=0)
+    nfl['week']=13
+    for team in rosters:
+        rid=team['roster_id']
+        team['settings'].update(wins=11-rid,losses=1+rid)
+    schedule={week:[{'roster_id': team,'matchup_id': (team+1)//2} for team in range(1,11)]
+              for week in (13,14)}
+    points={week:{rid:100.0 for rid in range(1,11)} for week in range(13,18)}
+    result=simulate_brr_playoffs(league,rosters,bracket,nfl,schedule,{'equal':points})
+    scenario=result['scenarios']['equal']
+    assert scenario['byes']==[1,2]
+    assert scenario['champion']==1
+    assert [x['teams'] for x in scenario['games']]==[[3,6],[4,5],[1,3],[2,4],[1,2]]
+    assert scenario['standings'][0]['ties']==2
+    assert result['championship_probability'] is None
+    points[15].pop(6)
+    scenario=simulate_brr_playoffs(league,rosters,bracket,nfl,schedule,{'incomplete':points})['scenarios']['incomplete']
+    assert scenario['status']=='MISSING_PLAYOFF_SCORES'
+    assert scenario['champion'] is None
+    schedule[13][0]['matchup_id']=9
+    with pytest.raises(ValueError, match='pairings'):
+        simulate_brr_playoffs(league,rosters,bracket,nfl,schedule,{'incomplete':points})

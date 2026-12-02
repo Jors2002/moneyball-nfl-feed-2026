@@ -166,6 +166,73 @@ def score_components(settings, components, observed_points=None):
     return {"status":"CALCULATED_ONLY" if delta is None else "MATCH" if abs(delta)<=Decimal("0.005") else "DISCREPANCY",
             "missing":[],"calculated":float(total),"delta":None if delta is None else float(delta)}
 
+# These are attributable Sleeper metrics, kept separate from the nflverse PPR
+# formula. A future nonzero league rule outside this mapping blocks settlement.
+OFFENSIVE_RULES = frozenset("""
+    pass_yd pass_td pass_int pass_2pt rush_yd rush_td rush_2pt rec rec_yd rec_td
+    rec_2pt fum fum_lost fum_rec_td st_td st_ff st_fum_rec
+""".split())
+KICKING_RULES = frozenset("""
+    fgm_0_19 fgm_20_29 fgm_30_39 fgm_40_49 fgm_50_59 fgm_60p fgmiss xpm xpmiss
+""".split())
+DEFENSIVE_RULES = frozenset("""
+    sack int fum_rec safe blk_kick ff def_td def_st_td def_st_ff def_st_fum_rec
+""".split())
+POINTS_ALLOWED = (
+    ('pts_allow_0', 0, 0), ('pts_allow_1_6', 1, 6),
+    ('pts_allow_7_13', 7, 13), ('pts_allow_14_20', 14, 20),
+    ('pts_allow_21_27', 21, 27), ('pts_allow_28_34', 28, 34),
+    ('pts_allow_35p', 35, None),
+)
+
+
+def reconcile_position(scoring, position, stats, observed=None):
+    """Explain the observed BRR score without filling omitted source counts.
+
+    The points-allowed thresholds are mutually exclusive and derivable from
+    verified DST points allowed. Final opponent scoreboard points are not the
+    same statistic. Do not use generic fantasy totals as either input.
+    """
+    if position not in ('QB', 'RB', 'WR', 'TE', 'K', 'DEF'):
+        raise ValueError('Unsupported position for BRR scoring')
+    if not isinstance(scoring, dict) or not isinstance(stats, dict):
+        raise ValueError('Scoring and stats must be objects')
+    bands = {key for key, _, _ in POINTS_ALLOWED}
+    supported = OFFENSIVE_RULES | KICKING_RULES | DEFENSIVE_RULES | bands
+    active = {key: value for key, value in scoring.items() if _decimal(value) != 0}
+    required = DEFENSIVE_RULES | bands if position == 'DEF' else OFFENSIVE_RULES
+    if position == 'K':
+        required |= KICKING_RULES
+    relevant = {key: value for key, value in active.items() if key in required}
+    components = {key: stats[key] for key in relevant if stats.get(key) is not None}
+    issues = []
+    if position == 'DEF' and stats.get('pts_allow') is not None:
+        points = _decimal(stats['pts_allow'])
+        if points < 0 or points != points.to_integral_value():
+            raise ValueError('Invalid DST points allowed')
+        for key, lo, hi in POINTS_ALLOWED:
+            if key not in relevant:
+                continue
+            count = int(points >= lo and (hi is None or points <= hi))
+            if key in components and _decimal(components[key]) != count:
+                issues.append('POINTS_ALLOWED_CONFLICT:' + key)
+            else:
+                components[key] = count
+    contributions = {
+        key: float(_decimal(count) * _decimal(relevant[key]))
+        for key, count in sorted(components.items())
+    }
+    subtotal = sum((_decimal(points) for points in contributions.values()), Decimal(0))
+    result = score_components(relevant, components, observed)
+    unsupported = sorted(set(active) - supported)
+    if unsupported or issues:
+        result.update(status='INCOMPLETE', calculated=None, delta=None)
+    return {**result, 'position':position, 'observed':observed,
+            'known_contributions':contributions, 'known_subtotal':float(subtotal),
+            'unexplained_balance':float(_decimal(observed) - subtotal) if observed is not None else None,
+            'unsupported_rules':unsupported, 'source_conflicts':issues}
+
+
 def save_private_snapshot(folder, snapshot):
     folder = Path(folder).resolve()
     repo = Path(__file__).resolve().parent
