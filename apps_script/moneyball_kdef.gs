@@ -152,33 +152,40 @@ function actualizarModelosKDEF(){
  try{
  const c=mbccConfig_(),leagueId=String(c.specialTeamsLeagueId||'');mbccAssert_(/^\d{15,25}$/.test(leagueId),'Configura specialTeamsLeagueId en Config.gs.');
  const a=mbccLoad_(),radar=JSON.parse(DriveApp.getFileById(c.radarFileId).getBlob().getDataAsString('UTF-8')),week=a.week,season=Number(c.specialTeamsSeason||2026);
- mbccAssert_(a.gate==='REFERENCIAS_CONDICIONALES'&&radar.week===week&&radar.previousWeek===week-1&&Date.now()<Date.parse(a.kickoff),'Semana o ventana pregame no verificada.');
+ mbccAssert_(['REFERENCIAS_CONDICIONALES','REVISAR_BLOQUEOS'].includes(a.gate)&&radar.week===week&&radar.previousWeek===week-1&&radar.observedAt===a.observedAt,'Semana, radar o ventana no verificados.');
  const base='https://api.sleeper.app/v1/league/'+leagueId,league=JSON.parse(mbstFetch_(base).text),state=JSON.parse(mbstFetch_('https://api.sleeper.app/v1/state/nfl').text);
  const rules=mbstRules_(radar.scoring_settings);
  mbccAssert_(String(league.league_id)===leagueId&&Number(league.season)===season&&mbstRules_(league.scoring_settings)===rules&&state.week===week&&Number(state.season)===season,'League, scoring o semana no coinciden.');
- const current=JSON.parse(mbstFetch_(base+'/rosters').text);const norm=x=>JSON.stringify(x.map(t=>[t.roster_id,(t.players||[]).slice().sort(),(t.reserve||[]).slice().sort(),(t.taxi||[]).slice().sort()]).sort((a,b)=>a[0]-b[0]));
- mbccAssert_(norm(current)===norm(radar.teams),'Roster cambió; refresca radar.');
+ const current=JSON.parse(mbstFetch_(base+'/rosters').text);const norm=x=>JSON.stringify(x.map(t=>t.roster_id).sort((a,b)=>a-b));
+ mbccAssert_(current.length===10&&new Set(current.map(t=>t.roster_id)).size===10&&norm(current)===norm(radar.teams),'Cobertura de liga cambió; refresca radar.');
  const responses=UrlFetchApp.fetchAll(Array.from({length:week-1},(_,i)=>({url:base+'/matchups/'+(i+1),muteHttpExceptions:true})));
- const weeks=responses.map((r,i)=>{mbccAssert_(r.getResponseCode()===200,'Historial no disponible S'+(i+1));return [i+1,JSON.parse(r.getContentText())];});
+ const weeks=responses.map((r,i)=>{mbccAssert_(r.getResponseCode()===200,'Historial no disponible S'+(i+1));const rows=JSON.parse(r.getContentText());mbccAssert_(Array.isArray(rows)&&norm(rows)===norm(current),'Roster histórico incompatible S'+(i+1));return [i+1,rows];});
  const root='https://github.com/nflverse/nflverse-data/releases/download/',s=mbstFetch_('https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv'),k=mbstFetch_(root+'stats_player/stats_player_week_'+season+'.csv'),x=mbstFetch_('https://raw.githubusercontent.com/dynastyprocess/data/master/files/db_playerids.csv');
- const parse=t=>Utilities.parseCsv(t),schedule=mbstSchedule_(mbstCsv_(s.text,parse,['season','week','game_type','home_team','away_team','home_score','away_score']),season,week),identity=mbstIdentity_(mbstCsv_(x.text,parse,['gsis_id','sleeper_id']));
+ const parse=t=>Utilities.parseCsv(t),scheduleRows=mbstCsv_(s.text,parse,['season','week','game_type','home_team','away_team','home_score','away_score','gameday','gametime']),schedule=mbstSchedule_(scheduleRows,season,week),identity=mbstIdentity_(mbstCsv_(x.text,parse,['gsis_id','sleeper_id']));
  const kickers=mbstCsv_(k.text,parse,['season','week','season_type','position','player_id','team','opponent_team','player_display_name','fg_att','fg_made','pat_att','pat_made',...MBST_FG.map(q=>'fg_made_'+q)]).filter(r=>Number(r.season)===season&&r.season_type==='REG'&&r.position==='K'&&Number(r.week)<week&&identity.has(r.player_id)).map(r=>({id:identity.get(r.player_id),name:r.player_display_name,week:Number(r.week),team:mbstTeam_(r.team),opponent:mbstTeam_(r.opponent_team),event:mbstKick_(r,radar.scoring_settings)}));
- const ctx=mbstDefenseContext_(season,week,schedule,radar.scoring_settings),obs=mbstObservations_(mbstScores_(weeks,radar.teams.length),kickers,schedule,week-1,radar.scoring_settings),forecast=mbstForecast_(obs,schedule,week,ctx);
- const record={schemaVersion:MBST_VERSION,season,week,asOfWeek:week-1,generatedAt:new Date().toISOString(),referenceVintage:a.sourceVintage,scoringHash:mbccAuditHash_(rules),sourceHashes:{schedule:s.hash,kicker:k.hash,crosswalk:x.hash,defenseContext:ctx.hash},defenseContextStatus:ctx.status,...forecast,authorization:false,scope:'RECONCILED_K_OBSERVED_DST_SHADOW',limitations:['DST historical Sleeper points, no component reconciliation. Historical rules not independently archived. K only reconciled observed games with attempts; selection bias. Team from recent stats, not verified current medical/role status. Retrospective replay, not prospectively issued forecasts.']};
- mbccAssert_(record.metrics.K.n>0&&record.metrics.DEF.n>0&&Date.now()<Date.parse(a.kickoff),'Muestra insuficiente o kickoff alcanzado.');
- const payload=JSON.stringify({...record,recordHash:mbccAuditHash_(record)}),name='_MBCC_KDEF_'+mbccAuditHash_(record)+'.json',p=mbstPrivateFile_(name,true);
- if(!p.f){const f=p.folder.createFile(name,payload,'application/json');mbccAssert_(f.getBlob().getDataAsString('UTF-8')===payload,'Archivo no conciliado.');}else mbccAssert_(p.f.getBlob().getDataAsString('UTF-8')===payload,'Archivo previo inconsistente.');
- const pointer=mbstPrivateFile_('_MBCC_KDEF_LATEST.json',true);const f=pointer.f||pointer.folder.createFile('_MBCC_KDEF_LATEST.json',payload,'application/json');if(pointer.f)f.setContent(payload);
- mbccAssert_(f.getBlob().getDataAsString('UTF-8')===payload,'Pointer no conciliado.');
- console.log('MBST SHADOW OK | S'+week+' | K pares '+record.metrics.K.n+' | DEF pares '+record.metrics.DEF.n+' | K conciliados '+record.reconciliation.matched+' | sin autorización');
+ const ctx=mbstDefenseContext_(season,week,schedule,radar.scoring_settings),scores=mbstScores_(weeks,radar.teams.length),obs=mbstObservations_(scores,kickers,schedule,week-1,radar.scoring_settings);
+ const kickerIds=[...obs.latest.keys()].sort(),previousScoreHash=mbst2Previous_(scores,kickerIds,week),modelHash=mbst2ModelHash_();
+ mbccAssert_(previousScoreHash===mbst2RadarPrevious_(radar,kickerIds,week),'Corrección histórica pendiente de radar.');
+ const materialHash=mbst2Deps_({season,week,scoringRules:rules,scheduleRows:mbst2ScheduleMaterial_(scheduleRows,season,week),observations:obs.rows,latest:obs.latest,reconciliation:obs.recon,contextRows:ctx.rows,contextStatus:ctx.status,model:modelHash,previousScoreHash});
+ const sourceHashes={schedule:s.hash,kicker:k.hash,crosswalk:x.hash,defenseContext:ctx.hash},state0=mbst2ReadState_(),kick=Date.parse(a.kickoff);
+ const plan=mbst2Plan_(state0,materialHash,Date.now(),kick);
+ const reread=()=>{const latestRadar=JSON.parse(DriveApp.getFileById(c.radarFileId).getBlob().getDataAsString('UTF-8'));const stamp=Date.parse(latestRadar.observedAt);mbccAssert_(Number.isFinite(stamp)&&stamp<=Date.now()&&Date.now()-stamp<=3*3600000&&latestRadar.week===week&&latestRadar.previousWeek===week-1&&mbstRules_(latestRadar.scoring_settings)===rules&&norm(latestRadar.teams)===norm(current)&&mbst2RadarPrevious_(latestRadar,kickerIds,week)===previousScoreHash,'Radar cambió materialmente durante verificación; repetir mantenimiento.');};
+ if(plan==='REVERIFY'){reread();mbst2WriteState_(mbst2Seal_(state0.record,new Date().toISOString(),sourceHashes));console.log('MBST MATERIAL REVERIFIED | S'+week+' | pronóstico original preservado');return;}
+ if(plan==='ARCHIVE_ONLY'){reread();if(state0)mbst2WriteState_(mbst2Seal_(state0.record,state0.verifiedAt,state0.sourceHashes,'MATERIAL_CHANGED_AFTER_KICKOFF'));console.log('MBST ARCHIVE ONLY | no se emite pronóstico post-kickoff');return;}
+ const forecast=mbstForecast_(obs,schedule,week,ctx);
+ reread();
+ const record={schemaVersion:MBST_VERSION,season,week,asOfWeek:week-1,generatedAt:new Date().toISOString(),referenceVintage:a.sourceVintage,scoringHash:mbccAuditHash_(rules),sourceHashes,defenseContextStatus:ctx.status,materialHash,modelHash,previousScoreHash,kickerIds,earliestKickoff:a.kickoff,...forecast,authorization:false,scope:'RECONCILED_K_OBSERVED_DST_SHADOW',limitations:['DST historical Sleeper points, no component reconciliation. Historical rules not independently archived. K only reconciled observed games with attempts; selection bias. Team from recent stats, not verified current medical/role status. Retrospective replay, not prospectively issued forecasts.']};
+ mbccAssert_(record.metrics.K.n>0&&record.metrics.DEF.n>0&&Date.now()<kick,'Muestra insuficiente o kickoff alcanzado.');
+ const sealed={...record,recordHash:mbccAuditHash_(record)};
+ mbst2WriteState_(mbst2Seal_(sealed,new Date().toISOString(),sourceHashes));
+ console.log('MBST MATERIAL RECALCULATED | S'+week+' | K pares '+record.metrics.K.n+' | DEF pares '+record.metrics.DEF.n+' | sin autorización');
  }finally{lock.releaseLock();}
 }
 function mbstLoad_(a,radar,allowLate=false){
- const p=mbstPrivateFile_('_MBCC_KDEF_LATEST.json',false);if(!p||!p.f)return {status:'PENDING',reason:'Ejecuta actualizarModelosKDEF para generar referencias privadas.'};
- const r=JSON.parse(p.f.getBlob().getDataAsString('UTF-8')),{recordHash,...body}=r;
- mbccAssert_(recordHash===mbccAuditHash_(body)&&r.authorization===false&&r.schemaVersion===MBST_VERSION,'Integridad K/DEF inválida.');
- if(r.week!==a.week||r.referenceVintage!==a.sourceVintage||r.scoringHash!==mbccAuditHash_(mbstRules_(radar.scoring_settings))||(a.gate!=='REFERENCIAS_CONDICIONALES'&&!(allowLate&&a.gate==='REVISAR_BLOQUEOS'))||Date.now()-Date.parse(r.generatedAt)>36*3600000||Date.parse(r.generatedAt)>Date.now())return {status:'STALE',reason:'Actualizar modelos K/DEF; semana, scoring, frescura o vintage cambiaron.'};
- return {...r,status:'SHADOW'};
+ const state=mbst2ReadState_();
+ if(!state)return {status:'PENDING',reason:'Primera verificación material K/DEF pendiente; archivo anterior preservado.'};
+ const r=state.record,c=mbccConfig_(),week=a.week;
+ return mbst2Classify_(state,{season:Number(c.specialTeamsSeason||2026),week,scoringHash:mbccAuditHash_(mbstRules_(radar.scoring_settings)),modelHash:mbst2ModelHash_(),previousScoreHash:mbst2RadarPrevious_(radar,r.kickerIds||[],week),kickoff:a.kickoff,observedAt:radar.observedAt,gate:a.gate,allowLate},Date.now());
 }
 
 /** Additive optimization: all known K/DST choices x offensive sets.
@@ -331,3 +338,101 @@ function evaluarPronosticoTarget85(){
  if(!chosen){console.log('TARGET85 PENDING | no existe captura pregame de S'+radar.previousWeek);return;}
  const result=mbt85Grade_(chosen,radar,c);console.log('TARGET85 OBSERVADO | '+JSON.stringify(result));return result;
 }
+
+
+/** GM-KDEF-002 — candidate dependency/receipt policy. No private IDs, no writes on read. */
+const MBST2_POLICY='KDEF_MATERIAL_1';
+const MBST2_TTL=8*3600000;
+function mbst2Canonical_(v){
+ if(v===null||typeof v==='string'||typeof v==='boolean')return v;
+ if(typeof v==='number'&&Number.isFinite(v))return v;
+ if(Array.isArray(v))return v.map(mbst2Canonical_);
+ if(v instanceof Map)return mbst2Canonical_([...v].sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+ if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,mbst2Canonical_(v[k])]));
+ throw Error('K/DEF dependencia ausente o inválida');
+}
+function mbst2Hash_(v){return mbccAuditHash_(mbst2Canonical_(v));}
+function mbst2SortRows_(rows){return rows.slice().sort((a,b)=>mbst2Hash_(a).localeCompare(mbst2Hash_(b)));}
+function mbst2Deps_(input){
+ const {season,week,scoringRules,scheduleRows,observations,latest,reconciliation,contextRows,contextStatus,model,previousScoreHash}=input;
+ mbccAssert_(Number.isInteger(season)&&Number.isInteger(week)&&week>1&&typeof scoringRules==='string'&&scoringRules.length>0&&Array.isArray(scheduleRows)&&scheduleRows.length>0&&Array.isArray(observations)&&observations.length>0&&Array.isArray(contextRows)&&contextRows.length>=30&&contextStatus==='OBSERVED_PBP'&&latest instanceof Map&&latest.size>0&&reconciliation&&typeof model==='string'&&model.length>0&&typeof previousScoreHash==='string'&&previousScoreHash.length===64,'K/DEF dependencias incompletas');
+ return mbst2Hash_({policy:MBST2_POLICY,season,week,scoringRules,schedule:mbst2SortRows_(scheduleRows),observations:mbst2SortRows_(observations),latest,reconciliation,context:mbst2SortRows_(contextRows),contextStatus,model,previousScoreHash});
+}
+function mbst2RecordValid_(r){
+ if(!r||r.authorization!==false||r.schemaVersion!==MBST_VERSION||r.scope!=='RECONCILED_K_OBSERVED_DST_SHADOW')return false;
+ const {recordHash,...body}=r;return typeof recordHash==='string'&&recordHash===mbccAuditHash_(body);
+}
+function mbst2Seal_(r,verifiedAt,sourceHashes,status='VERIFIED'){
+ mbccAssert_(mbst2RecordValid_(r),'K/DEF archivo no íntegro');
+ const body={policy:MBST2_POLICY,status,record:r,verifiedAt,sourceHashes};return {...body,envelopeHash:mbst2Hash_(body)};
+}
+function mbst2EnvelopeValid_(state){
+ if(!state||state.policy!==MBST2_POLICY)return false;
+ const {envelopeHash,...body}=state;
+ return typeof envelopeHash==='string'&&envelopeHash===mbst2Hash_(body)&&mbst2RecordValid_(state.record);
+}
+function mbst2Classify_(state,current,now){
+ const no=(status,reason)=>({status,reason});
+ if(!state)return no('PENDING','Falta la primera verificación material K/DEF.');
+ if(!mbst2EnvelopeValid_(state))return no('INVALID','Integridad del estado K/DEF inválida.');
+ if(state.status!=='VERIFIED')return no('STALE','Cambio material posterior al kickoff; se conserva el archivo histórico.');
+ const r=state.record,g=Date.parse(r.generatedAt),v=Date.parse(state.verifiedAt),k=Date.parse(current.kickoff),o=Date.parse(current.observedAt);
+ if(![g,v,k,o,now].every(Number.isFinite)||g>v||v>now||g>=k||o>now)return no('INVALID','Fechas K/DEF incompatibles.');
+ if(r.season!==current.season||r.week!==current.week||r.asOfWeek!==current.week-1)return no('STALE','Cambió la semana o temporada.');
+ if(r.scoringHash!==current.scoringHash)return no('STALE','Cambió el scoring BRR.');
+ if(!r.materialHash||r.modelHash!==current.modelHash||r.previousScoreHash!==current.previousScoreHash)return no('STALE','Cambió el modelo o los resultados históricos observados.');
+ if(Date.parse(r.earliestKickoff)!==k)return no('STALE','Cambió el calendario de kickoff.');
+ if(now-o>3*3600000||now-v>MBST2_TTL)return no('STALE','Radar o verificación de fuentes K/DEF desactualizada.');
+ if(now>=k&&!current.allowLate)return no('STALE','Ventana pregame cerrada.');
+ if(now<k&&current.gate!=='REFERENCIAS_CONDICIONALES'||now>=k&&current.gate!=='REVISAR_BLOQUEOS')return no('STALE','Control general de fuentes no vigente.');
+ return {...r,status:'SHADOW',verifiedAt:state.verifiedAt,sourceHashesVerified:state.sourceHashes};
+}
+function mbst2Plan_(state,materialHash,now,kickoff){
+ mbccAssert_(typeof materialHash==='string'&&materialHash.length===64&&Number.isFinite(now)&&Number.isFinite(kickoff),'K/DEF plan incompleto');
+ if(state&&mbst2EnvelopeValid_(state)&&state.record.materialHash===materialHash&&Date.parse(state.record.generatedAt)<kickoff&&Date.parse(state.verifiedAt)<=now)return 'REVERIFY';
+ return now<kickoff?'RECALCULATE':'ARCHIVE_ONLY';
+}
+function mbst2ModelHash_(){
+ return mbst2Hash_({policy:MBST2_POLICY,models:MBST_MODELS,fg:MBST_FG,teams:MBST_TEAMS,code:[mbstNum_,mbstTeam_,mbstMean_,mbstCount_,mbstRules_,mbstKick_,mbstIdentity_,mbstSchedule_,mbstScores_,mbstObservations_,mbstPredict_,mbstWeights_,mbstBlend_,mbstReplay_,mbstPointAccuracy_,mbstMetrics_,mbstPrecisionQuantile_,mbstPrecision_,mbstForecast_,mbstEventEstimate_,mbstDefenseContext_].map(fn=>fn.toString())});
+}
+function mbst2ScheduleMaterial_(rows,season,week){
+ const eligible=rows.filter(r=>Number(r.season)===season&&r.game_type==='REG'&&Number(r.week)<=week);
+ mbccAssert_(eligible.length>0&&eligible.every(r=>r.gameday&&r.gametime),'K/DEF calendario sin kickoff');
+ return eligible.map(r=>({week:Number(r.week),home:mbstTeam_(r.home_team),away:mbstTeam_(r.away_team),day:r.gameday,time:r.gametime,completed:Number(r.week)<week?mbstCount_(r.home_score)!==null&&mbstCount_(r.away_score)!==null:null}));
+}
+function mbst2Previous_(scores,ids,week){
+ const selected=new Set([...ids,...MBST_TEAMS]),p=scores.get(week-1);
+ mbccAssert_(p instanceof Map&&p.size>0,'K/DEF resultados previos ausentes');
+ return mbst2Hash_([...p].filter(([id])=>selected.has(id)).sort(([a],[b])=>a.localeCompare(b)));
+}
+function mbst2RadarPrevious_(radar,ids,week){
+ mbccAssert_(radar.week===week&&radar.previousWeek===week-1&&Array.isArray(radar.teams)&&radar.teams.length===10,'K/DEF semana o liga incompatibles');
+ return mbst2Previous_(mbstScores_([[week-1,radar.previousMatchups]],radar.teams.length),ids,week);
+}
+function mbst2ReadState_(){
+ const p=mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',false);
+ if(!p||!p.f)return null;
+ const state=JSON.parse(p.f.getBlob().getDataAsString('UTF-8'));
+ mbccAssert_(mbst2EnvelopeValid_(state),'Estado K/DEF dañado; conservar evidencia antes de recuperar.');
+ return state;
+}
+function mbst2WriteState_(state){
+ mbccAssert_(mbst2EnvelopeValid_(state),'Estado K/DEF no sellado');
+ const r=state.record,payload=JSON.stringify(r),name='_MBCC_KDEF_'+r.recordHash+'.json',p=mbstPrivateFile_(name,true);
+ const f=p.f||p.folder.createFile(name,payload,'application/json');
+ mbccAssert_(mbstPrivateFile_(name,false).f.getBlob().getDataAsString('UTF-8')===payload,'Archivo K/DEF no conciliado.');
+ const body=JSON.stringify(state),pointer=mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',true),file=pointer.f||pointer.folder.createFile('_MBCC_KDEF_STATE_V2.json',body,'application/json');
+ if(pointer.f)file.setContent(body);
+ mbccAssert_(mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',false).f.getBlob().getDataAsString('UTF-8')===body,'Estado K/DEF no conciliado.');
+}
+/** Optional single scheduled job; install only after private LAB acceptance. */
+function instalarMantenimientoKDEF(){
+ mbccOwner_();const lock=LockService.getScriptLock();mbccAssert_(lock.tryLock(10000),'K/DEF ocupado');
+ try{const existing=ScriptApp.getProjectTriggers().filter(t=>['actualizarModelosKDEF','mantenerModelosKDEF'].includes(t.getHandlerFunction()));
+ mbccAssert_(existing.length<=1,'Triggers K/DEF duplicados; revisar manualmente.');
+ if(!existing.length)ScriptApp.newTrigger('mantenerModelosKDEF').timeBased().everyHours(4).create();
+ console.log('K/DEF: un trigger de mantenimiento; verificar primera ejecución efectiva.');
+ }finally{lock.releaseLock();}
+}
+function mantenerModelosKDEF(){actualizarModelosKDEF();}
+function probarIntegridadKDEF(){mbccOwner_();const a=mbccLoad_();console.log('K/DEF '+a.specialTeams.status+' | '+(a.specialTeams.reason||a.specialTeams.verifiedAt)+' | S'+a.week+' | solo lectura');return a.specialTeams.status;}
