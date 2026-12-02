@@ -167,7 +167,8 @@ function actualizarModelosKDEF(){
  const kickerIds=[...obs.latest.keys()].sort(),previousScoreHash=mbst2Previous_(scores,kickerIds,week),modelHash=mbst2ModelHash_();
  mbccAssert_(previousScoreHash===mbst2RadarPrevious_(radar,kickerIds,week),'Corrección histórica pendiente de radar.');
  const materialHash=mbst2Deps_({season,week,scoringRules:rules,scheduleRows:mbst2ScheduleMaterial_(scheduleRows,season,week),observations:obs.rows,latest:obs.latest,reconciliation:obs.recon,contextRows:ctx.rows,contextStatus:ctx.status,model:modelHash,previousScoreHash});
- const sourceHashes={schedule:s.hash,kicker:k.hash,crosswalk:x.hash,defenseContext:ctx.hash},state0=mbst2ReadState_(),kick=Date.parse(a.kickoff);
+ const sourceHashes={schedule:s.hash,kicker:k.hash,crosswalk:x.hash,defenseContext:ctx.hash},state0=mbst2RecoverState_(),kick=Date.parse(a.kickoff);
+ const ownKick=mbst2EarliestKick_(scheduleRows,season,week);mbccAssert_(ownKick===kick,'Calendario K/DEF y feed difieren en primer kickoff.');
  const plan=mbst2Plan_(state0,materialHash,Date.now(),kick);
  const reread=()=>{const latestRadar=JSON.parse(DriveApp.getFileById(c.radarFileId).getBlob().getDataAsString('UTF-8'));const stamp=Date.parse(latestRadar.observedAt);mbccAssert_(Number.isFinite(stamp)&&stamp<=Date.now()&&Date.now()-stamp<=3*3600000&&latestRadar.week===week&&latestRadar.previousWeek===week-1&&mbstRules_(latestRadar.scoring_settings)===rules&&norm(latestRadar.teams)===norm(current)&&mbst2RadarPrevious_(latestRadar,kickerIds,week)===previousScoreHash,'Radar cambió materialmente durante verificación; repetir mantenimiento.');};
  if(plan==='REVERIFY'){reread();mbst2WriteState_(mbst2Seal_(state0.record,new Date().toISOString(),sourceHashes));console.log('MBST MATERIAL REVERIFIED | S'+week+' | pronóstico original preservado');return;}
@@ -352,7 +353,7 @@ function mbst2Canonical_(v){
  throw Error('K/DEF dependencia ausente o inválida');
 }
 function mbst2Hash_(v){return mbccAuditHash_(mbst2Canonical_(v));}
-function mbst2SortRows_(rows){return rows.slice().sort((a,b)=>mbst2Hash_(a).localeCompare(mbst2Hash_(b)));}
+function mbst2SortRows_(rows){return rows.map(r=>[JSON.stringify(mbst2Canonical_(r)),r]).sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);}
 function mbst2Deps_(input){
  const {season,week,scoringRules,scheduleRows,observations,latest,reconciliation,contextRows,contextStatus,model,previousScoreHash}=input;
  mbccAssert_(Number.isInteger(season)&&Number.isInteger(week)&&week>1&&typeof scoringRules==='string'&&scoringRules.length>0&&Array.isArray(scheduleRows)&&scheduleRows.length>0&&Array.isArray(observations)&&observations.length>0&&Array.isArray(contextRows)&&contextRows.length>=30&&contextStatus==='OBSERVED_PBP'&&latest instanceof Map&&latest.size>0&&reconciliation&&typeof model==='string'&&model.length>0&&typeof previousScoreHash==='string'&&previousScoreHash.length===64,'K/DEF dependencias incompletas');
@@ -389,7 +390,7 @@ function mbst2Classify_(state,current,now){
 }
 function mbst2Plan_(state,materialHash,now,kickoff){
  mbccAssert_(typeof materialHash==='string'&&materialHash.length===64&&Number.isFinite(now)&&Number.isFinite(kickoff),'K/DEF plan incompleto');
- if(state&&mbst2EnvelopeValid_(state)&&state.record.materialHash===materialHash&&Date.parse(state.record.generatedAt)<kickoff&&Date.parse(state.verifiedAt)<=now)return 'REVERIFY';
+ if(state&&mbst2EnvelopeValid_(state)&&state.record.materialHash===materialHash&&Date.parse(state.record.earliestKickoff)===kickoff&&Date.parse(state.record.generatedAt)<kickoff&&Date.parse(state.verifiedAt)<=now)return 'REVERIFY';
  return now<kickoff?'RECALCULATE':'ARCHIVE_ONLY';
 }
 function mbst2ModelHash_(){
@@ -399,6 +400,12 @@ function mbst2ScheduleMaterial_(rows,season,week){
  const eligible=rows.filter(r=>Number(r.season)===season&&r.game_type==='REG'&&Number(r.week)<=week);
  mbccAssert_(eligible.length>0&&eligible.every(r=>r.gameday&&r.gametime),'K/DEF calendario sin kickoff');
  return eligible.map(r=>({week:Number(r.week),home:mbstTeam_(r.home_team),away:mbstTeam_(r.away_team),day:r.gameday,time:r.gametime,completed:Number(r.week)<week?mbstCount_(r.home_score)!==null&&mbstCount_(r.away_score)!==null:null}));
+}
+function mbst2EarliestKick_(rows,season,week){
+ const games=rows.filter(r=>Number(r.season)===season&&r.game_type==='REG'&&Number(r.week)===week);
+ mbccAssert_(games.length>=13&&games.every(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.gameday)&&/^\d{2}:\d{2}$/.test(r.gametime)),'Calendario K/DEF sin kickoff verificable');
+ const times=games.map(r=>Utilities.parseDate(r.gameday+' '+r.gametime,'America/New_York','yyyy-MM-dd HH:mm').getTime());
+ mbccAssert_(times.every(Number.isFinite),'Fecha K/DEF inválida');return Math.min(...times);
 }
 function mbst2Previous_(scores,ids,week){
  const selected=new Set([...ids,...MBST_TEAMS]),p=scores.get(week-1);
@@ -416,12 +423,35 @@ function mbst2ReadState_(){
  mbccAssert_(mbst2EnvelopeValid_(state),'Estado K/DEF dañado; conservar evidencia antes de recuperar.');
  return state;
 }
+function mbst2RecoverState_(){
+ const p=mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',false);
+ if(!p||!p.f)return null;
+ const raw=p.f.getBlob().getDataAsString('UTF-8');let parsed=null;
+ try{parsed=JSON.parse(raw);if(mbst2EnvelopeValid_(parsed))return parsed;}catch(e){}
+ // Only recover under writer lock, after successful source fetch. Preserve the damaged pointer.
+ const corruptName='_MBCC_KDEF_CORRUPT_'+mbccAuditHash_(raw)+'.json',bad=mbstPrivateFile_(corruptName,true);
+ if(!bad.f)bad.folder.createFile(corruptName,raw,'application/json');
+ mbccAssert_(mbstPrivateFile_(corruptName,false).f.getBlob().getDataAsString('UTF-8')===raw,'No se pudo preservar evidencia dañada.');
+ const files=p.folder.getFiles();let best=null,now=Date.now();
+ while(files.hasNext()){
+  const f=files.next();if(!/^_MBCC_KDEF_RECEIPT_[a-f0-9]{64}\.json$/.test(f.getName()))continue;
+  const q=mbstPrivateFile_(f.getName(),false);let v;
+  try{v=JSON.parse(q.f.getBlob().getDataAsString('UTF-8'));if(!mbst2EnvelopeValid_(v)||f.getName()!=='_MBCC_KDEF_RECEIPT_'+v.envelopeHash+'.json')continue;}catch(e){continue;}
+  const stamp=Date.parse(v.verifiedAt);if(!Number.isFinite(stamp)||stamp>now)continue;
+  if(!best||stamp>Date.parse(best.verifiedAt)||stamp===Date.parse(best.verifiedAt)&&v.envelopeHash>best.envelopeHash)best=v;
+ }
+ // Never publish an older receipt without comparing it with fresh material inputs.
+ return best;
+}
 function mbst2WriteState_(state){
  mbccAssert_(mbst2EnvelopeValid_(state),'Estado K/DEF no sellado');
  const r=state.record,payload=JSON.stringify(r),name='_MBCC_KDEF_'+r.recordHash+'.json',p=mbstPrivateFile_(name,true);
  const f=p.f||p.folder.createFile(name,payload,'application/json');
  mbccAssert_(mbstPrivateFile_(name,false).f.getBlob().getDataAsString('UTF-8')===payload,'Archivo K/DEF no conciliado.');
- const body=JSON.stringify(state),pointer=mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',true),file=pointer.f||pointer.folder.createFile('_MBCC_KDEF_STATE_V2.json',body,'application/json');
+ const body=JSON.stringify(state),receiptName='_MBCC_KDEF_RECEIPT_'+state.envelopeHash+'.json',receipt=mbstPrivateFile_(receiptName,true);
+ if(!receipt.f)receipt.folder.createFile(receiptName,body,'application/json');
+ mbccAssert_(mbstPrivateFile_(receiptName,false).f.getBlob().getDataAsString('UTF-8')===body,'Recibo K/DEF no conciliado.');
+ const pointer=mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',true),file=pointer.f||pointer.folder.createFile('_MBCC_KDEF_STATE_V2.json',body,'application/json');
  if(pointer.f)file.setContent(body);
  mbccAssert_(mbstPrivateFile_('_MBCC_KDEF_STATE_V2.json',false).f.getBlob().getDataAsString('UTF-8')===body,'Estado K/DEF no conciliado.');
 }
