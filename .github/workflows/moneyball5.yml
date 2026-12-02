@@ -181,10 +181,11 @@ jobs:
             git add data/learning/
           fi
           if git diff --cached --quiet; then
+            echo "state=NO_CHANGE" >> "$GITHUB_OUTPUT"
             echo "No hay cambios para publicar."
           else
             git commit -m "Actualizar feed NFL 2026"
-            git push
+            python moneyball8_publication.py --publish-ci
           fi
  
       - name: Resumen de integridad de publicación
@@ -194,6 +195,7 @@ jobs:
           ROLE: ${{ steps.role.outcome }}
           RECEIPT: ${{ steps.receipt.outcome }}
           PUBLISH: ${{ steps.publish.outcome }}
+          PUBLISH_STATE: ${{ steps.publish.outputs.state }}
           CONTEXT: ${{ steps.context.outcome }}
           BASELINE: ${{ steps.baseline.outcome }}
           LEARNING: ${{ steps.learning.outcome }}
@@ -205,7 +207,7 @@ jobs:
             echo "| Forecast (critical) | $FORECAST |"
             echo "| Role (critical) | $ROLE |"
             echo "| Receipt (critical) | $RECEIPT |"
-            echo "| Publish | $PUBLISH |"
+            echo "| Publish | $PUBLISH / ${PUBLISH_STATE:-NO_STATE} |"
             echo "| Context (optional) | $CONTEXT |"
             echo "| Baseline (optional) | $BASELINE |"
             echo "| Learning shadow (optional; not in receipt) | $LEARNING |"

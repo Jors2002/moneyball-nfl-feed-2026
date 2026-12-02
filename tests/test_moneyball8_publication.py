@@ -82,3 +82,55 @@ def test_reject_stale_source():
     source["generatedAt"] = "new"
     with pytest.raises(ValueError, match="STALE_SOURCE_VINTAGE"):
         validate_pair(source, forecast, role, expected)
+
+
+def test_feed_push_is_fast_forward_and_discards_race(tmp_path):
+    from pathlib import Path
+    import subprocess
+    from moneyball8_publication import push_current_candidate
+
+    def git(path, *args, check=True):
+        return subprocess.run(['git',*args],cwd=path,text=True,capture_output=True,check=check)
+
+    remote = tmp_path/'remote'
+    remote.mkdir()
+    git(remote,'init','--bare','--initial-branch=main')
+    writer = tmp_path/'writer'
+    writer.mkdir()
+    git(writer,'init','--initial-branch=main')
+    git(writer,'config','user.name','Test')
+    git(writer,'config','user.email','test@example.invalid')
+    git(writer,'remote','add','origin',str(remote))
+
+    def commit(path, text):
+        p = Path(path)/'forecast.json'
+        p.write_text(text)
+        git(path,'add','forecast.json')
+        git(path,'commit','-m',text)
+        return git(path,'rev-parse','HEAD').stdout.strip()
+
+    parent = commit(writer,'first')
+    git(writer,'push','origin','main')
+    candidate = commit(writer,'clean run')
+    write = lambda *args,**kwargs:git(writer,*args,**kwargs)
+    assert push_current_candidate(parent,write) == 'PUBLISHED'
+    assert push_current_candidate(parent,write) == 'ALREADY_PUBLISHED'
+
+    other = tmp_path/'other'
+    git(tmp_path,'clone',str(remote),str(other))
+    git(other,'config','user.name','Other')
+    git(other,'config','user.email','other@example.invalid')
+    old = commit(writer,'queued producer')
+    newer = commit(other,'concurrent producer')
+    calls = []
+    def race(*args, **kwargs):
+        calls.append(args)
+        if args[0] == 'push':
+            git(other,'push','origin','main')
+        return write(*args,**kwargs)
+    assert push_current_candidate(candidate,race) == 'SUPERSEDED'
+    assert git(remote,'rev-parse','main').stdout.strip() == newer
+    assert old != newer
+    calls.clear()
+    assert push_current_candidate(candidate,race) == 'SUPERSEDED'
+    assert not any(a[0]=='push' for a in calls)
