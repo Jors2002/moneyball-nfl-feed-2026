@@ -397,7 +397,10 @@ def run(history, incumbent, crosswalk, schedule, output):
         except Exception as exc:
             report["precisionResearch"] = {"status":"UNAVAILABLE","decisionAuthorized":False}
             print("PRECISION_SHADOW_UNAVAILABLE", type(exc).__name__)
-    for name, payload in (("latest_forecast.json", forecast), ("latest_report.json", report)):
+    # Keep the issued pregame pair unchanged once the week has started.
+    # Late research remains available separately, never as an issued forecast.
+    outputs = (("latest_forecast.json", forecast), ("latest_report.json", report)) if status == "ARCHIVED_PREGAME_SHADOW" else (("latest_late_report.json", report),)
+    for name, payload in outputs:
         output.mkdir(parents=True, exist_ok=True)
         tmp = output / (name + ".tmp")
         tmp.write_bytes(stable_bytes(payload))
