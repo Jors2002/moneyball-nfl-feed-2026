@@ -168,6 +168,53 @@ def attach_precision(view, shadow, report, shadow_sha):
     return len(approved)
 
 
+def archive_receipt(learning, raw):
+    """Content-addressed receipt, written before publishing its decision view."""
+    sha = digest(raw)
+    path = learning / "receipts" / (sha + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        if path.read_bytes() != raw:
+            raise ValueError("Corrupt immutable receipt")
+    else:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(raw)
+        tmp.replace(path)
+    if path.read_bytes() != raw:
+        raise ValueError("Receipt readback mismatch")
+    return sha
+
+
+def preserve_frozen(learning, shadow, raw, current, now):
+    """Validate the old issued triplet, not today's live receipt.
+    Never advance a week or change scoring using a prior-week archive.
+    """
+    view = json.loads((learning / "decision_view.json").read_bytes())
+    sha = view["coreReceiptSha256"]
+    if not isinstance(sha, str) or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+        raise ValueError("Invalid frozen receipt identifier")
+    receipt_raw = (learning / "receipts" / (sha + ".json")).read_bytes()
+    receipt = json.loads(receipt_raw)
+    if digest(receipt_raw) != sha or view["shadowSha256"] != digest(raw):
+        raise ValueError("Frozen pair hash mismatch")
+    if (shadow.get("schemaVersion") != 1 or view.get("schemaVersion") != 1 or
+            shadow.get("status") != "ARCHIVED_PREGAME_SHADOW" or shadow.get("productionAuthorized") is not False or
+            view.get("status") != "CONDITIONAL_RESEARCH_VIEW" or view.get("decisionAuthorized") is not False or
+            receipt.get("status") not in ("SUCCESS", "PARTIAL") or receipt.get("schemaVersion") != 1):
+        raise ValueError("Invalid frozen contract")
+    for k in ("season", "targetWeek", "asOfWeek"):
+        if not shadow[k] == view[k] == receipt[k] == current[k]:
+            raise ValueError("No frozen reference for current week")
+    if (not shadow["referenceVintage"] == view["referenceVintage"] == receipt["forecastVintage"] or
+            view["scoring"] != shadow["scoring"] or view["shadowGeneratedAt"] != shadow["generatedAt"] or
+            view["earliestKickoff"] != shadow["earliestKickoff"] or
+            not time(shadow["generatedAt"]) <= time(view["generatedAt"]) < time(shadow["earliestKickoff"]) <= now or
+            len(view["bySleeper"]) != receipt["players"]):
+        raise ValueError("Frozen reference metadata mismatch")
+    print("OMEGA_PREGAME_PRESERVED", view["targetWeek"], sha)
+    return view
+
+
 def run(data_dir):
     receipt_path = data_dir / "_MONEYBALL8_PUBLICATION.json"
     receipt = json.loads(receipt_path.read_text())
@@ -186,9 +233,14 @@ def run(data_dir):
     shadow = json.loads(raw)
     if (learning / "vintages" / (digest(raw) + ".json")).read_bytes() != raw:
         raise ValueError("Missing exact shadow archive")
-    view = build_view(forecast, role, shadow)
+    now = datetime.now(timezone.utc)
+    if now >= time(shadow["earliestKickoff"]):
+        if shadow.get("scoring") != {"basis": "nflverse_ppr", "pass_int_points": forecast["scoring"]["pass_int_points"]}:
+            raise ValueError("Frozen scoring differs from current forecast")
+        return preserve_frozen(learning, shadow, raw, receipt, now)
+    view = build_view(forecast, role, shadow, now)
     view["shadowSha256"] = digest(raw)
-    view["coreReceiptSha256"] = digest(receipt_path.read_bytes())
+    view["coreReceiptSha256"] = archive_receipt(learning, receipt_path.read_bytes())
     try:
         report=json.loads((learning / "latest_report.json").read_text())
         print("PRECISION_DISPLAY_ROWS",attach_precision(view,shadow,report,digest(raw)))
