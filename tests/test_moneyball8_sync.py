@@ -22,7 +22,6 @@ def fixture(tmp_path, week=13, year=2026):
     p.write_text(json.dumps(v))
     return s,raw,v,dict(meta,forecastVintage='live'),p
 
-
 def test_preserves_issued_pair_across_live_updates(tmp_path):
     s,raw,v,current,p=fixture(tmp_path)
     before=p.read_bytes()
@@ -30,19 +29,16 @@ def test_preserves_issued_pair_across_live_updates(tmp_path):
         assert preserve_frozen(tmp_path,s,raw,dict(current,forecastVintage=str(i)),NOW)==v
     assert p.read_bytes()==before
 
-
 @pytest.mark.parametrize('field,value',[('season',2027),('targetWeek',14),('asOfWeek',13)])
 def test_no_cross_scope(tmp_path,field,value):
     s,raw,v,current,p=fixture(tmp_path)
     with pytest.raises(ValueError): preserve_frozen(tmp_path,s,raw,dict(current,**{field:value}),NOW)
-
 
 @pytest.mark.parametrize('field,value',[('decisionAuthorized',True),('generatedAt','2026-12-05T00:00:00Z'),('referenceVintage','wrong'),('shadowSha256','wrong'),('coreReceiptSha256','../wrong'),('scoring',{})])
 def test_reject_bad_view(tmp_path,field,value):
     s,raw,v,current,p=fixture(tmp_path)
     p.write_text(json.dumps(dict(v,**{field:value})))
     with pytest.raises(ValueError): preserve_frozen(tmp_path,s,raw,current,NOW)
-
 
 def test_no_mutation_or_repair_of_corrupt_receipt(tmp_path):
     s,raw,v,current,p=fixture(tmp_path)
@@ -52,7 +48,6 @@ def test_no_mutation_or_repair_of_corrupt_receipt(tmp_path):
     with pytest.raises(ValueError): preserve_frozen(tmp_path,s,raw,current,NOW)
     with pytest.raises(ValueError): archive_receipt(tmp_path,original)
     assert receipt.read_bytes()==b'{}'
-
 
 def test_archive_idempotent(tmp_path):
     raw=b'{"receipt":1}\n'
