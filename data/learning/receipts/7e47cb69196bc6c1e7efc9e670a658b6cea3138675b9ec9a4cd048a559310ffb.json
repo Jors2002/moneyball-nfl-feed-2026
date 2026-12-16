@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "status": "SUCCESS",
+  "producer": {
+    "GITHUB_RUN_ID": "49736726836",
+    "GITHUB_RUN_ATTEMPT": "1",
+    "GITHUB_SHA": "beea722ba0581ee4479e82a55b177a2d7c492cf0"
+  },
+  "generatedAt": "2026-12-16T06:40:10.835520+00:00",
+  "sourceGeneratedAt": "2026-12-16T06:39:50.687408+00:00",
+  "season": 2026,
+  "asOfWeek": 14,
+  "targetWeek": 15,
+  "forecastVintage": "9225bce9a09172d8602c3115285ae0926ddab535ce9ff28a520b7cedadad62b2",
+  "players": 205,
+  "modules": {
+    "forecast": "success",
+    "role": "success",
+    "context": "success",
+    "baseline": "success"
+  },
+  "sha256": {
+    "_MONEYBALL_FEED_2026.json.gz": "90b4b34f3580f2605999af820045f10542e61c6589fbcb2ffcd5e76f238f3068",
+    "_MONEYBALL8_FORECAST_2026.json.gz": "adc0388879064ca356739c4596f001851daf11ffa4ace0ba956193d8e331b36a",
+    "_MONEYBALL8_ROLE_2026.json.gz": "aa49f3b0b88bca2ac4c2df03c9d11b36625625b636f4cc04a1746fd24d5fba76"
+  }
+}
