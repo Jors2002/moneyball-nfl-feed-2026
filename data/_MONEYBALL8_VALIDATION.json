@@ -1,7 +1,7 @@
 {
   "schemaVersion": 80,
   "module": "position_ppr_forecast_validation",
-  "generatedAt": "2026-12-21T21:44:55.929165+00:00",
+  "generatedAt": "2026-12-22T19:58:13.143641+00:00",
   "scoring": {
     "basis": "nflverse fantasy_points_ppr",
     "source_pass_int_points": -2,
@@ -467,9 +467,9 @@
     "training": "expanding player-week observations strictly before each target week"
   },
   "sample": {
-    "source_rows": 22709,
-    "feature_rows": 9501,
-    "predictions": 9185
+    "source_rows": 22731,
+    "feature_rows": 9516,
+    "predictions": 9200
   },
   "limitations": [
     "Conditional on recorded games; unobserved absences are NOT zeros.",
