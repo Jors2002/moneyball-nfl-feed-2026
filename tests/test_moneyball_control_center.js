@@ -409,3 +409,117 @@ assert.equal(ctx.mbcc35ApplyReport_(ctx.mbcc35Medical_(snapshot35,'3'),{...dated
 assert.equal(ctx.mbcc35ApplyReport_(ctx.mbcc35Medical_(snapshot35,'2'),dated35,'2').code,'Q');
 assert.equal(ctx.mbcc35ApplyReport_(ctx.mbcc35Medical_(snapshot35,'1'),{...dated35,healthEvidence:[{...dated35.healthEvidence[0],id:'1',kind:'INJURY_DNP'}]},'1').code,'OTHER');
 console.log('SHARED_HEALTH_REPORT_OK: dated corroboration, no override of current Q/OUT, no stale clearance');
+
+{
+  const from = (day,time) => Date.parse(day+'T'+time+':00-05:00');
+  const thursday = from('2026-12-03','20:15');
+  const early = from('2026-12-06','13:00');
+  const late = from('2026-12-06','16:25');
+  const night = from('2026-12-06','20:20');
+  const monday = from('2026-12-07','20:15');
+  const player = (id, position, slot, reference, kickoff=early, lock='OPEN', extra={}) =>
+    ({id,name:id,position,slot,reference,kickoff,lock,...extra});
+  const rows = [
+    player('q','QB','QB',40,thursday,'LOCKED',{actual:0}),
+    player('early','RB','RB1',10,early,'LOCKED',{actual:6}),
+    player('night','RB','RB2',11,night),
+    player('r','WR','WR1',11),player('monday','WR','WR2',12,monday,'OPEN',{risk:true}),
+    player('te','TE','TE',4),player('late','RB','WRRB_FLEX',8,late),
+    player('k','K','K',7),player('def','DEF','DEF',9),
+    player('lockedBench','RB','BANCA',100,thursday,'LOCKED'),
+    player('bye','WR','BANCA',100,null,'BYE'),
+    player('postponed','WR','BANCA',100,null,'UNKNOWN'),
+    player('inactive','WR','BANCA',100,late,'OPEN',{absent:true}),
+    player('replacement','WR','BANCA',20,late),
+    player('illegalFlex','TE','BANCA',18,night)
+  ];
+  const result = ctx.mbccLateSolve_(rows);
+  const slots = Object.fromEntries(result.best.assignment.map(x=>[x.slot,x.id]));
+  assert.equal(result.status,'COBERTURA_PARCIAL');
+  assert.equal(slots.QB,'q');
+  assert.equal(slots.RB1,'early');
+  assert.equal(slots.TE,'illegalFlex');
+  assert.equal(slots.WRRB_FLEX,'monday');
+  assert.equal(result.lockedPoints,6);
+  assert(result.delta > 0);
+  assert.equal(result.planB[0].backup,null);
+  assert(!Object.values(slots).some(x=>['lockedBench','bye','postponed','inactive'].includes(x)));
+  assert.equal(ctx.mbccLateSolve_([...rows,rows[0]]).best,null);
+  const uncertain = rows.map(p => p.id === 'q' ? {...p,lock:'UNKNOWN',kickoff:null} : p);
+  const partial = ctx.mbccLateSolve_(uncertain);
+  assert.equal(partial.best.assignment[0].id,'q');
+  assert.equal(partial.delta,null);
+  assert(partial.best.assignment.some(p=>p.id==='replacement'));
+  console.log('CONTROL_CENTER_LATE_SWAP_OK: Thursday through Monday, observed zero, locked slots and bench, FLEX, BYE, postponement, inactive and missing late backup.');
+}
+
+{
+  const hash = bytes => crypto.createHash('sha256').update(Buffer.from(bytes)).digest();
+  ctx.Utilities.DigestAlgorithm = {SHA_256:'SHA_256'};
+  ctx.Utilities.computeDigest = (_,bytes) => Array.from(hash(bytes));
+  ctx.Utilities.newBlob = text => ({getBytes:()=>Buffer.from(text,'utf8')});
+  const at = Date.parse('2026-12-06T18:00:00Z');
+  const stamp = ms => new Date(ms).toISOString();
+  const event = {playerId:'c',season:2026,week:13,kind:'DESIGNATION',value:'OUT',
+    id:'official-out',quality:'OFFICIAL',sourceUrl:'https://www.chiefs.com/news/report',
+    sourceHash:'3'.repeat(64),publishedAt:stamp(at-2000),acquiredAt:stamp(at-1000),expiresAt:stamp(at+3600000)};
+  const body = {schemaVersion:1,season:2026,week:13,authorization:false,
+    projectionAdjustment:null,generatedAt:stamp(at-500),events:[event],failures:[],
+    availability:{c:{status:'UNAVAILABLE',driverId:event.id}}};
+  const packed = data => {
+    const payload = JSON.stringify(data);
+    return ctx.mbccVerifyLive_(payload,hash(payload).toString('hex'),2026,13,at);
+  };
+  const condition = {code:'UNKNOWN',label:'Pendiente',blocked:false};
+  const rows = fixture.rows.map(p=>({...p,kickoff:at+1000,lock:p.id==='bye'?'BYE':'OPEN',reference:p.adaptive ?? 3,
+    reserve:false,absent:false}));
+  rows.find(p=>p.id==='c').reference=50;
+  assert(ctx.mbccLateSolve_(rows).best.assignment.some(p=>p.id==='c'));
+  const medical = ctx.mbccApplyLive_(condition,'c',packed(body),at);
+  assert.equal(medical.blocked,true);
+  const updated = rows.map(p=>p.id==='c'?{...p,absent:medical.blocked}:p);
+  assert(!ctx.mbccLateSolve_(updated).best.assignment.some(p=>p.id==='c'));
+  assert.equal(updated.find(p=>p.id==='c').reference,50);
+  const rumor = ctx.mbccApplyLive_(condition,'c',packed({...body,events:[{...event,quality:'UNCONFIRMED'}]}),at);
+  assert.equal(rumor.blocked,false);
+  const activeLimited = packed({...body,events:[{...event,value:'ACTIVE'},{...event,kind:'PARTICIPATION_LIMIT',value:'LIMITED',id:'limited'}],
+    availability:{c:{status:'ACTIVE',driverId:event.id}}});
+  const m = ctx.mbccApplyLive_(condition,'c',activeLimited,at);
+  assert.equal(m.code,'AVAILABLE');
+  assert.equal(m.workloadLimited,true);
+  assert.throws(()=>ctx.mbccVerifyLive_(JSON.stringify(body),'bad',2026,13,at),/Hash/);
+  assert.throws(()=>packed({...body,generatedAt:stamp(at-73*3600000)}),/desactualizada/);
+  const displayed = ctx.mbccLateHtml_({rows:[{name:'c',medical}],lateSwap:{...ctx.mbccLateSolve_(updated),sources:[],
+    observedAt:at,nextDeadline:at+1000,projectionVintage:'vintage',ownPoints:31,opponentPoints:26}});
+  assert(displayed.includes('Reporte oficial') && displayed.includes('OUT'));
+  console.log('CONTROL_CENTER_LIVE_EVIDENCE_OK: official OUT reoptimizes, rumor does not adjust, active with workload limit, source and hash verification.');
+}
+
+{
+  const roster = {roster_id:1,players:['starter'],starters:['starter']};
+  const rosters = [roster,...Array.from({length:9},(_,i)=>({roster_id:i+2}))];
+  const m = {roster_id:1,starters:['starter'],matchup_id:1,points:0,players_points:{starter:0}};
+  const matches = [m,...Array.from({length:9},(_,i)=>({roster_id:i+2,matchup_id:i+1,points:20}))];
+  const l = {season:'2026',settings:{num_teams:10,best_ball:0,max_subs:0},
+    roster_positions:['QB','RB','RB','WR','WR','TE','WRRB_FLEX','K','DEF','BN']};
+  const games = [{week:13,date:'2026-12-03',home:'LAR',away:'KC',status:'complete',game_id:'1'},
+    {week:13,date:'2026-12-06',home:'CAR',away:'MIN',status:'pre_game',game_id:'2'},
+    {week:13,date:'2026-12-07',home:'SEA',away:'DAL',status:'delayed',game_id:'3'}];
+  const csv = [['season','week','game_type','gameday','gametime','home_team','away_team'],
+    ['2026','13','REG','2026-12-03','20:15','LA','KC'],
+    ['2026','13','REG','2026-12-06','13:00','MIN','CAR'],
+    ['2026','13','REG','2026-12-07','20:15','SEA','DAL']];
+  ctx.Utilities.parseDate = date => new Date(date.replace(' ','T')+':00-05:00');
+  ctx.Utilities.formatDate = instant => new Date(instant.getTime()-5*3600000).toISOString().slice(0,16).replace('T',' ');
+  const at = Date.parse('2026-12-05T22:00:00Z');
+  const load = (league=l,r=roster) => ctx.mbccLateInputs_(league,rosters,matches,games,csv,2026,13,r,at);
+  const s = load();
+  assert.equal(s.teams.KC.lock,'LOCKED');
+  assert.equal(s.teams.KC.kickoff,Date.parse('2026-12-04T01:15:00Z'));
+  assert.equal(s.teams.CAR.lock,'UNKNOWN');
+  assert.equal(s.teams.DAL.lock,'UNKNOWN');
+  assert.equal(s.ownPoints,0);
+  assert.throws(()=>load({...l,settings:{...l.settings,max_subs:1}}),/AutoSubs/);
+  assert.throws(()=>load(l,{...roster,starters:['other']}),/cambiaron/);
+  console.log('CONTROL_CENTER_LATE_INPUTS_OK: corroborates dates and opponents, locks with timezone, preserves zeros, refuses unverified AutoSubs and roster drift.');
+}
