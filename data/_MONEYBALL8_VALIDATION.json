@@ -1,7 +1,7 @@
 {
   "schemaVersion": 80,
   "module": "position_ppr_forecast_validation",
-  "generatedAt": "2026-12-29T20:53:02.665423+00:00",
+  "generatedAt": "2027-01-02T09:21:40.255534+00:00",
   "scoring": {
     "basis": "nflverse fantasy_points_ppr",
     "source_pass_int_points": -2,
@@ -191,9 +191,9 @@
         "through_week": 8,
         "selected_model": {
           "n": 197,
-          "mae": 6.04472,
-          "rmse": 7.64199,
-          "bias": -0.68873
+          "mae": 6.0446,
+          "rmse": 7.64211,
+          "bias": -0.68745
         },
         "all_models": {
           "season_mean": {
@@ -210,15 +210,15 @@
           },
           "opportunity_ridge": {
             "n": 197,
-            "mae": 5.98657,
-            "rmse": 7.56604,
-            "bias": -0.66226
+            "mae": 5.98558,
+            "rmse": 7.56609,
+            "bias": -0.65767
           },
           "position_ridge": {
             "n": 197,
-            "mae": 6.04472,
-            "rmse": 7.64199,
-            "bias": -0.68873
+            "mae": 6.0446,
+            "rmse": 7.64211,
+            "bias": -0.68745
           }
         },
         "interval80_coverage": 0.85787,
@@ -300,9 +300,9 @@
         "through_week": 8,
         "selected_model": {
           "n": 323,
-          "mae": 5.84684,
-          "rmse": 7.50037,
-          "bias": 0.14239
+          "mae": 5.8456,
+          "rmse": 7.5001,
+          "bias": 0.14409
         },
         "all_models": {
           "season_mean": {
@@ -319,15 +319,15 @@
           },
           "opportunity_ridge": {
             "n": 323,
-            "mae": 5.81646,
-            "rmse": 7.48031,
-            "bias": 0.0872
+            "mae": 5.81239,
+            "rmse": 7.47904,
+            "bias": 0.09289
           },
           "position_ridge": {
             "n": 323,
-            "mae": 5.84684,
-            "rmse": 7.50037,
-            "bias": 0.14239
+            "mae": 5.8456,
+            "rmse": 7.5001,
+            "bias": 0.14409
           }
         },
         "interval80_coverage": 0.80495,
@@ -428,15 +428,15 @@
           },
           "opportunity_ridge": {
             "n": 145,
-            "mae": 5.43993,
-            "rmse": 6.46655,
-            "bias": 0.43103
+            "mae": 5.44598,
+            "rmse": 6.47013,
+            "bias": 0.44214
           },
           "position_ridge": {
             "n": 145,
-            "mae": 5.55969,
-            "rmse": 6.61516,
-            "bias": 0.65434
+            "mae": 5.56362,
+            "rmse": 6.61844,
+            "bias": 0.6611
           }
         },
         "interval80_coverage": 0.74483,
@@ -467,9 +467,9 @@
     "training": "expanding player-week observations strictly before each target week"
   },
   "sample": {
-    "source_rows": 23081,
-    "feature_rows": 9694,
-    "predictions": 9378
+    "source_rows": 23103,
+    "feature_rows": 9707,
+    "predictions": 9391
   },
   "limitations": [
     "Conditional on recorded games; unobserved absences are NOT zeros.",
